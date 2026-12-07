@@ -5,6 +5,8 @@ import logging
 import os
 import re
 import sys
+import time
+from pathlib import Path
 from unittest.mock import MagicMock, patch
 
 import pytest
@@ -1745,3 +1747,64 @@ class TestReadRoots:
         param = inspect.signature(run_pi_agent).parameters["read_roots"]
         assert param.kind is inspect.Parameter.KEYWORD_ONLY
         assert param.default is None
+
+
+class TestLongSystemPromptAsFile:
+    """A system prompt over ``_SYSTEM_PROMPT_FILE_MIN_BYTES`` reaches the CLI
+    as a file.
+
+    The SDK passes a string system prompt on the command line, and Linux
+    refuses a single argument over 128 KB ("Argument list too long"): measured
+    2026-12-07 with a 141 KB memory-router catalog. ``SystemPromptFile``
+    becomes ``--system-prompt-file`` instead, which has no size limit.
+    """
+
+    @pytest.fixture(autouse=True)
+    def _config_dir(self, tmp_path, monkeypatch):
+        monkeypatch.setenv("CLAUDE_CONFIG_DIR", str(tmp_path))
+        self.prompt_dir = tmp_path / "hook-sessions" / "system-prompts"
+
+    @staticmethod
+    def _sent_system_prompt(system_prompt):
+        mock_sdk = _make_mock_sdk()
+        with patch.dict(sys.modules, {"claude_agent_sdk": mock_sdk}):
+            _run(run_agent("hi", system_prompt=system_prompt))
+        return mock_sdk.ClaudeAgentOptions.call_args.kwargs["system_prompt"]
+
+    def test_short_system_prompt_stays_a_string(self):
+        assert self._sent_system_prompt("You are helpful.") == "You are helpful."
+
+    def test_none_stays_none(self):
+        assert self._sent_system_prompt(None) is None
+
+    def test_long_system_prompt_goes_as_a_file_with_the_same_text(self):
+        from multiplai_core.agent_runner import _SYSTEM_PROMPT_FILE_MIN_BYTES
+
+        big = "é" * (_SYSTEM_PROMPT_FILE_MIN_BYTES // 2 + 1)  # 2 bytes each
+        sent = self._sent_system_prompt(big)
+        assert sent["type"] == "file"
+        path = Path(sent["path"])
+        assert path.parent == self.prompt_dir
+        assert path.read_text(encoding="utf-8") == big
+
+    def test_same_prompt_reuses_one_file(self):
+        """Named by content, so concurrent calls never race on one path and
+        identical prompts leave one file behind."""
+        from multiplai_core.agent_runner import _SYSTEM_PROMPT_FILE_MIN_BYTES
+
+        big = "z" * (_SYSTEM_PROMPT_FILE_MIN_BYTES + 1)
+        first = self._sent_system_prompt(big)["path"]
+        second = self._sent_system_prompt(big)["path"]
+        assert first == second
+        assert len(list(self.prompt_dir.iterdir())) == 1
+
+    def test_files_older_than_a_day_are_removed(self):
+        from multiplai_core.agent_runner import _SYSTEM_PROMPT_FILE_MIN_BYTES
+
+        self.prompt_dir.mkdir(parents=True)
+        stale = self.prompt_dir / "old.txt"
+        stale.write_text("old")
+        two_days_ago = time.time() - 2 * 86_400
+        os.utime(stale, (two_days_ago, two_days_ago))
+        self._sent_system_prompt("q" * (_SYSTEM_PROMPT_FILE_MIN_BYTES + 1))
+        assert not stale.exists()

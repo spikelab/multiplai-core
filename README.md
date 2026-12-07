@@ -277,6 +277,17 @@ path. It is unset by default, so the CLI keeps its own default. A
 `CLAUDE_CODE_PROMPT_CACHE_TTL` the caller passes in `env=`, or one already in
 the process environment, wins over it.
 
+`query(prompt_cache_ttl="5m")` on either model client sets the TTL for one call.
+Use it for one-shot calls whose cache no later call reads: on a subscription
+the CLI writes the cache at 1h by default, which costs 2x input against 1.25x
+for 5m.
+
+A system prompt of 100,000 bytes or more goes to the CLI as a file
+(`--system-prompt-file`), because Linux refuses a single command-line argument
+over 128 KB. The file lives in `hook-sessions/system-prompts/`, is named by a
+hash of its text, and is removed a day after its last use. The model and the
+prompt cache see the same text either way.
+
 ## Develop
 
 ```bash
