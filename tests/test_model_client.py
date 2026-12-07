@@ -1454,3 +1454,64 @@ class TestPromptCaching:
                 assert sent[0]["cache_control"] == {"type": "ephemeral"}
 
             asyncio.run(_test())
+
+
+class TestPromptCacheTtlPerCall:
+    """``query(prompt_cache_ttl=…)`` sets the cache TTL for one call.
+
+    multiplai.conf's ``agent_prompt_cache_ttl`` sets it for every run_agent
+    call at once. A one-shot call whose cache nothing reads back wants
+    ``5m``; a call whose long prefix the next call reuses within the hour
+    wants the 1h default. Only the caller knows which it is.
+    """
+
+    @staticmethod
+    def _sdk_call_env(**kwargs):
+        from multiplai_core.model_client import AgentSDKClient
+
+        with patch.dict(sys.modules, {"claude_agent_sdk": MagicMock()}):
+            client = AgentSDKClient()
+        with patch(
+            "multiplai_core.model_client.run_agent", new_callable=AsyncMock
+        ) as ra:
+            ra.return_value = types.SimpleNamespace(text="ok")
+            asyncio.run(
+                client.query("sys", [{"role": "user", "content": "hi"}], **kwargs)
+            )
+        return ra.call_args.kwargs.get("env")
+
+    def test_sdk_client_passes_the_ttl_to_the_cli(self):
+        env = self._sdk_call_env(prompt_cache_ttl="5m")
+        assert env == {"CLAUDE_CODE_PROMPT_CACHE_TTL": "5m"}
+
+    def test_sdk_client_adds_nothing_by_default(self):
+        assert not self._sdk_call_env()
+
+    def test_api_client_puts_the_ttl_on_the_breakpoint(self):
+        from multiplai_core.model_client import (
+            MIN_CACHEABLE_SYSTEM_BYTES,
+            AnthropicAPIClient,
+        )
+
+        mock_anthropic, mock_async_client = _mock_anthropic("ok")
+        big = "y" * (MIN_CACHEABLE_SYSTEM_BYTES + 10)
+        with patch.dict(sys.modules, {"anthropic": mock_anthropic}):
+            client = AnthropicAPIClient("sk-test-key")
+            asyncio.run(
+                client.query(
+                    big,
+                    [{"role": "user", "content": "hi"}],
+                    prompt_cache_ttl="1h",
+                )
+            )
+        sent = mock_async_client.messages.create.call_args.kwargs["system"]
+        assert sent[0]["cache_control"] == {"type": "ephemeral", "ttl": "1h"}
+
+    def test_cacheable_system_without_ttl_is_unchanged(self):
+        from multiplai_core.model_client import (
+            MIN_CACHEABLE_SYSTEM_BYTES,
+            cacheable_system,
+        )
+
+        big = "x" * (MIN_CACHEABLE_SYSTEM_BYTES + 1)
+        assert cacheable_system(big)[0]["cache_control"] == {"type": "ephemeral"}

@@ -75,6 +75,7 @@ from __future__ import annotations
 import asyncio
 import contextlib
 import copy
+import hashlib
 import itertools
 import logging
 import os
@@ -748,6 +749,54 @@ def _hook_session_dir() -> Path:
     return d
 
 
+# The SDK passes a string system prompt to the CLI as one command-line
+# argument, and Linux refuses any single argument over 128 KB: on 2026-12-07 a
+# 141 KB memory-router catalog failed with "Argument list too long". A system
+# prompt at least this long goes as ``--system-prompt-file`` instead
+# (``SystemPromptFile``, in claude-agent-sdk since the 0.2.168 floor). The
+# margin under 128 KB leaves room for the rest of the argument.
+_SYSTEM_PROMPT_FILE_MIN_BYTES = 100_000
+# Files are named by a hash of their text, so concurrent calls with the same
+# prompt share one file and none is ever rewritten under a running CLI. A file
+# untouched for this long belongs to no running call and is removed.
+_SYSTEM_PROMPT_KEEP_S = 86_400.0
+
+
+def _system_prompt_option(system_prompt: str | None) -> str | dict | None:
+    """``system_prompt`` as ClaudeAgentOptions should receive it.
+
+    A prompt under ``_SYSTEM_PROMPT_FILE_MIN_BYTES`` (or ``None``) is returned
+    unchanged. A longer one is written to
+    ``hook-sessions/system-prompts/<sha256>.txt`` and returned as
+    ``{"type": "file", "path": …}``; the CLI reads the same text, so the model
+    and the prompt cache see no difference.
+    """
+    if system_prompt is None:
+        return None
+    data = system_prompt.encode("utf-8")
+    if len(data) < _SYSTEM_PROMPT_FILE_MIN_BYTES:
+        return system_prompt
+    folder = _hook_session_dir() / "system-prompts"
+    folder.mkdir(exist_ok=True)
+    cutoff = time.time() - _SYSTEM_PROMPT_KEEP_S
+    for old in folder.iterdir():
+        with contextlib.suppress(OSError):
+            if old.stat().st_mtime < cutoff:
+                old.unlink()
+    path = folder / f"{hashlib.sha256(data).hexdigest()}.txt"
+    if path.exists():
+        # Refresh the time so a prompt still in use is never pruned.
+        with contextlib.suppress(OSError):
+            os.utime(path)
+    else:
+        # Write beside the target, then rename: a CLI started by a concurrent
+        # call never sees a half-written file.
+        tmp = folder / f".{path.name}.{os.getpid()}.{id(data)}.tmp"
+        tmp.write_bytes(data)
+        os.replace(tmp, path)
+    return {"type": "file", "path": str(path)}
+
+
 async def _safe_query(sdk, *, prompt, options):
     """Wrap ``claude_agent_sdk.query()`` to skip unknown message types.
 
@@ -1035,6 +1084,7 @@ async def run_agent(
         "_HOOK_CHILD_SESSION": "1",
     }
     prompt_bytes = len(prompt.encode("utf-8"))
+    system_prompt_option = _system_prompt_option(system_prompt)
 
     read_hooks: dict[str, list] | None = None
     if read_roots is not None:
@@ -1127,7 +1177,7 @@ async def run_agent(
             tools=list(effective_tools),
             max_turns=max_turns,
             permission_mode="bypassPermissions",
-            system_prompt=system_prompt,
+            system_prompt=system_prompt_option,
             model=model,
             env=run_env,
             cwd=str(cwd) if cwd is not None else str(_hook_session_dir()),
