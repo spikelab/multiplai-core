@@ -18,6 +18,15 @@ not backfilled; their contents are recoverable from `git log`.
 
 ## [Unreleased]
 
+### Added
+
+- **`prompt_cache_ttl=` on `AgentSDKClient.query` and `AnthropicAPIClient.query`** (`"5m"` or `"1h"`) sets the prompt-cache TTL for one call. On the SDK path it sets `CLAUDE_CODE_PROMPT_CACHE_TTL` for that call's CLI; on the API path it goes on the system prompt's cache breakpoint. Pass `"5m"` for one-shot calls whose cache nothing reads back: on a subscription the CLI writes the cache at 1h by default, which costs 2x input against 1.25x for 5m. Omitting it changes nothing. A client registered through `register_provider` does not take the keyword until it adds it.
+- `cacheable_system()` takes an optional `ttl`.
+
+### Fixed
+
+- **`run_agent` accepts a system prompt over 128 KB.** The SDK passed the system prompt as one command-line argument, and Linux refuses an argument over 128 KB (`Argument list too long`). A system prompt of 100,000 bytes or more now goes as `--system-prompt-file`, written to `hook-sessions/system-prompts/<sha256>.txt` and removed a day after its last use. Shorter prompts are sent exactly as before.
+
 ## [0.29.1] – 2026-11-16
 
 ### Fixed

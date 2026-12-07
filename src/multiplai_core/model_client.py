@@ -161,6 +161,7 @@ class ModelClient(Protocol):
         effort: str | None = None,
         thinking: dict | None = None,
         timeout_s: float | None = None,
+        prompt_cache_ttl: str | None = None,
     ) -> ModelResponse: ...
 
 
@@ -207,6 +208,7 @@ class AgentSDKClient:
         effort: str | None = None,
         thinking: dict | None = None,
         timeout_s: float | None = None,
+        prompt_cache_ttl: str | None = None,
     ) -> ModelResponse:
         """Send a single-turn query via the Agent SDK and return normalized text.
 
@@ -225,6 +227,13 @@ class AgentSDKClient:
         timeout for one oversized request among several concurrent ones needs
         this: the module global is shared, so patching it under
         ``asyncio.gather`` would change the ceiling for every in-flight call.
+
+        *prompt_cache_ttl* (``"5m"`` or ``"1h"``) sets the prompt-cache TTL for
+        **this call only**, as ``CLAUDE_CODE_PROMPT_CACHE_TTL``. On a
+        subscription the CLI writes this call's cache at 1h by default, which
+        costs 2x input against 1.25x for 5m: a one-shot call whose cache no
+        later call reads should pass ``"5m"``. ``None`` adds nothing, so
+        multiplai.conf's ``agent_prompt_cache_ttl`` and the CLI default apply.
         """
         # max_tokens/temperature are accepted for interface parity but the SDK
         # uses session defaults — warn once if a caller relies on them (e.g.
@@ -266,6 +275,11 @@ class AgentSDKClient:
                 model=model,
                 effort=effort,
                 thinking=thinking,
+                env=(
+                    {"CLAUDE_CODE_PROMPT_CACHE_TTL": prompt_cache_ttl}
+                    if prompt_cache_ttl
+                    else None
+                ),
                 timeout_s=(_SDK_CALL_TIMEOUT_S if timeout_s is None else timeout_s),
                 max_attempts=_SDK_MAX_ATTEMPTS,
                 retry_backoff_s=_SDK_RETRY_BACKOFF_S,
@@ -292,7 +306,9 @@ class AgentSDKClient:
 MIN_CACHEABLE_SYSTEM_BYTES = 4096
 
 
-def cacheable_system(system: str) -> str | list[dict[str, object]]:
+def cacheable_system(
+    system: str, ttl: str | None = None
+) -> str | list[dict[str, object]]:
     """The `system` argument with a cache breakpoint on long, stable prompts.
 
     The direct-API path sent `system=` as a bare string, which is never
@@ -303,14 +319,20 @@ def cacheable_system(system: str) -> str | list[dict[str, object]]:
     Short prompts pass through as a plain string: below the model minimum the
     breakpoint buys nothing, and the string form keeps the request identical
     to what it was for every existing caller.
+
+    *ttl* (``"5m"`` or ``"1h"``) goes on the breakpoint; ``None`` leaves the
+    API default of 5 minutes.
     """
     if not system or len(system.encode("utf-8")) < MIN_CACHEABLE_SYSTEM_BYTES:
         return system
+    cache_control: dict[str, str] = {"type": "ephemeral"}
+    if ttl:
+        cache_control["ttl"] = ttl
     return [
         {
             "type": "text",
             "text": system,
-            "cache_control": {"type": "ephemeral"},
+            "cache_control": cache_control,
         }
     ]
 
@@ -351,6 +373,7 @@ class AnthropicAPIClient:
         effort: str | None = None,
         thinking: dict | None = None,
         timeout_s: float | None = None,
+        prompt_cache_ttl: str | None = None,
     ) -> ModelResponse:
         """Send a query via the Anthropic API and return a normalized response.
 
@@ -367,6 +390,10 @@ class AnthropicAPIClient:
         client here has its own transport timeouts. Ignoring it keeps a caller
         that escalates the timeout for one large request working against either
         backend instead of raising ``TypeError`` on the fallback client.
+
+        *prompt_cache_ttl* goes on the system prompt's cache breakpoint (see
+        :func:`cacheable_system`), so a caller gets the same TTL on either
+        backend.
 
         *temperature* is accepted for parity and never sent: the 1.x SDK
         removed ``temperature``/``top_p``/``top_k`` from ``messages.create()``
@@ -393,7 +420,7 @@ class AnthropicAPIClient:
         create_kwargs: dict = dict(
             model=model,
             max_tokens=max_tokens,
-            system=cacheable_system(system),
+            system=cacheable_system(system, prompt_cache_ttl),
             messages=messages,
         )
         if thinking is not None:
