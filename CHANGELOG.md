@@ -18,6 +18,8 @@ not backfilled; their contents are recoverable from `git log`.
 
 ## [Unreleased]
 
+## [0.30.0] – 2026-12-10
+
 ### Added
 
 - **`multiplai_core.decisions`**, a new module for a pipeline that asks two models to decide a stop instead of waiting for a person. It makes no model call. It holds the prompt each model gets (`render_prompt`, `PROMPT`) and the JSON it answers with (`ANSWER_SCHEMA`, read by `parse_answer`); the rule that takes an option or stops (`verdict`, returning `Verdict(outcome, taken, reason)`): both models agree and the option is not both critical and expensive to undo, take it; they disagree, take the recommended option only when no chosen option and not the recommended one is critical and expensive; a failed or malformed answer stops. Expensive comes from the caller's `Option.expensive` reasons, and an option whose action is `merge`, `force_push`, `delete_branch` or `release` (`LEAVES_REPO`) is always expensive. It also writes and reads the entries of a change's `decisions.md` (`render_entry`, `parse_entries`, `next_id`, `append_entry`, which fsyncs and writes nothing when the last header line is the same), whose header lines match buildme's decision-line pattern. `decisions_path(repo, branch)` returns `<data_dir>/changes/<repo>/<branch>/decisions.md`. `check_models` accepts any two different model specs, `pi:<model>@<provider>` included; `DEFAULT_MODELS` is `("opus", "fable")`. Additive: nothing existing changes.
@@ -1263,7 +1265,8 @@ not backfilled; their contents are recoverable from `git log`.
   agent run appends a priced record to the ledger. Defaults to `""`, which
   records nothing — existing calls are unaffected.
 
-[Unreleased]: https://github.com/spikelab/multiplai-core/compare/v0.29.1...HEAD
+[Unreleased]: https://github.com/spikelab/multiplai-core/compare/v0.30.0...HEAD
+[0.30.0]: https://github.com/spikelab/multiplai-core/compare/v0.29.1...v0.30.0
 [0.29.1]: https://github.com/spikelab/multiplai-core/compare/v0.29.0...v0.29.1
 [0.29.0]: https://github.com/spikelab/multiplai-core/compare/v0.28.0...v0.29.0
 [0.28.0]: https://github.com/spikelab/multiplai-core/compare/v0.27.0...v0.28.0
