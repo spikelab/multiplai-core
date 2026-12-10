@@ -381,7 +381,8 @@ def _deny_bash(
             return {}
         if not reason:
             return {}
-        logger.info("run_agent [%s]: bash_check denied: %s", label, command)
+        # The command is not logged: it can hold a secret.
+        logger.info("run_agent [%s]: bash_check denied a Bash command", label)
         return {
             "hookSpecificOutput": {
                 "hookEventName": "PreToolUse",
@@ -1153,7 +1154,7 @@ async def run_agent(
         pre_tool_use.append(
             hook_matcher_cls(matcher="Bash", hooks=[_deny_bash(bash_check, label)])
         )
-    read_hooks: dict[str, list] | None = (
+    tool_hooks: dict[str, list] | None = (
         {"PreToolUse": pre_tool_use} if pre_tool_use else None
     )
 
@@ -1264,8 +1265,8 @@ async def run_agent(
             opts_kwargs["effort"] = effort
         if thinking is not None:
             opts_kwargs["thinking"] = thinking
-        if read_hooks is not None:
-            opts_kwargs["hooks"] = read_hooks
+        if tool_hooks is not None:
+            opts_kwargs["hooks"] = tool_hooks
         # A TypeError here is a signature mismatch with the installed SDK
         # — deterministic, so retrying cannot help. Convert it immediately
         # to honor the documented Raises contract (AgentRunError/
