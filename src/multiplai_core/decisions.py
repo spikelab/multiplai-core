@@ -265,43 +265,46 @@ def verdict(
     by_id = {o.id: o for o in options}
     if recommended not in by_id:
         raise ValueError(f"recommended option {recommended!r} is not listed")
+    picks: list[str] = []
     for ans in (a, b):
         if ans.error:
             return Verdict(
                 "stop", None, f"{ans.model} gave no usable answer: {ans.error}"
             )
-        if ans.option not in by_id:
+        if ans.option is None or ans.option not in by_id:
             return Verdict(
                 "stop", None, f"{ans.model} picked {ans.option!r}, not a listed option"
             )
+        picks.append(ans.option)
+    pick_a, pick_b = picks
     critical = a.critical or b.critical
 
     def blocking(option_id: str) -> tuple[str, ...]:
         return expensive_reasons(by_id[option_id]) if critical else ()
 
-    if a.option == b.option:
-        reasons = blocking(a.option)
+    if pick_a == pick_b:
+        reasons = blocking(pick_a)
         if reasons:
             return Verdict(
                 "stop",
                 None,
-                f"both models picked {a.option}; a wrong choice is critical and it is "
+                f"both models picked {pick_a}; a wrong choice is critical and it is "
                 f"expensive to undo ({'; '.join(reasons)})",
             )
-        return Verdict("taken", a.option, f"both models picked {a.option}")
-    for option_id in dict.fromkeys((a.option, b.option, recommended)):
+        return Verdict("taken", pick_a, f"both models picked {pick_a}")
+    for option_id in dict.fromkeys((pick_a, pick_b, recommended)):
         reasons = blocking(option_id)
         if reasons:
             return Verdict(
                 "stop",
                 None,
-                f"the models disagreed ({a.option}, {b.option}); a wrong choice is "
+                f"the models disagreed ({pick_a}, {pick_b}); a wrong choice is "
                 f"critical and {option_id} is expensive to undo ({'; '.join(reasons)})",
             )
     return Verdict(
         "disagreed",
         recommended,
-        f"the models disagreed ({a.option}, {b.option}); took the recommended {recommended}",
+        f"the models disagreed ({pick_a}, {pick_b}); took the recommended {recommended}",
     )
 
 
