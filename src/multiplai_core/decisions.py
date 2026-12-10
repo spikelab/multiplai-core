@@ -371,7 +371,7 @@ def render_entry(decision: Decision, n: int, now: datetime | None = None) -> str
             f"- {stamp}",
             f"{_ACTION_PREFIX}{d.stop}",
             f"D{int(n)}",
-            f"taken: {d.taken or 'none'}",
+            f"taken: {_esc(d.taken) if d.taken else 'none'}",
             f"why: {_esc(d.why)}",
             f"undo: {_esc(d.undo)}",
         ]
@@ -382,12 +382,12 @@ def render_entry(decision: Decision, n: int, now: datetime | None = None) -> str
         if o.action:
             lines.append(f"    - action: {_esc(o.action)}")
         lines += [f"    - expensive: {_esc(r)}" for r in o.expensive]
-    lines.append(f"  - recommended: {d.recommended}")
+    lines.append(f"  - recommended: {_esc(d.recommended)}")
     for ans in d.answers:
         if not ans.model or any(c.isspace() for c in ans.model):
             raise ValueError(f"model spec {ans.model!r} is empty or has whitespace")
         parts = [
-            f"  - answer {ans.model}: {ans.option or 'none'}",
+            f"  - answer {ans.model}: {_esc(ans.option) if ans.option else 'none'}",
             f"critical: {'yes' if ans.critical else 'no'}",
             f"usd: {_usd(ans.cost_usd)}",
             f"tokens: {int(ans.tokens)}",
