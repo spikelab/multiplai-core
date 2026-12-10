@@ -318,7 +318,7 @@ def __dir__() -> list[str]:
     return sorted(set(globals()) | set(__all__) | set(_LAZY_ATTRS))
 
 
-__version__ = "0.29.1"
+__version__ = "0.30.0"
 
 __all__ = [
     # agent runner
