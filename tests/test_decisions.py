@@ -71,8 +71,15 @@ def test_agree_and_blocking_stops():
 
 
 def test_disagree_with_nothing_blocking_takes_the_recommendation():
+    """Critical, but no option in play is expensive."""
     options = [CHEAP_A, CHEAP_B, COSTLY_C]
-    v = verdict(options, "B", answer("opus", "A", True), answer("fable", "C"))
+    v = verdict(options, "A", answer("opus", "A", True), answer("fable", "B"))
+    assert (v.outcome, v.taken) == ("disagreed", "A")
+
+
+def test_disagree_on_an_expensive_option_nobody_calls_critical_takes_the_recommendation():
+    options = [CHEAP_A, CHEAP_B, COSTLY_C]
+    v = verdict(options, "B", answer("opus", "A"), answer("fable", "C"))
     assert (v.outcome, v.taken) == ("disagreed", "B")
 
 
@@ -102,7 +109,9 @@ def test_every_leaves_repo_action_is_expensive(action):
 
 
 def test_a_failed_answer_stops():
-    failed = ModelAnswer(model="fable", option=None, critical=False, why="", error="timeout")
+    failed = ModelAnswer(
+        model="fable", option=None, critical=False, why="", error="timeout"
+    )
     v = verdict([CHEAP_A], "A", answer("opus", "A"), failed)
     assert (v.outcome, v.taken) == ("stop", None)
     assert "fable" in v.reason
@@ -183,7 +192,8 @@ def test_any_model_spec_is_accepted_including_pi():
 
 
 @pytest.mark.parametrize(
-    "models", [[], ["opus"], ["opus", "fable", "haiku"], ["opus", "opus"], ["opus", " "]]
+    "models",
+    [[], ["opus"], ["opus", "fable", "haiku"], ["opus", "opus"], ["opus", " "]],
 )
 def test_models_must_be_two_different_specs(models):
     with pytest.raises(ValueError):
@@ -194,23 +204,23 @@ def test_models_must_be_two_different_specs(models):
 
 
 def _decision(**over):
-    base = dict(
-        stop="spec_questions",
-        question="Should the | field be required?",
-        options=[CHEAP_A, COSTLY_C, Option("M", "merge it", action="merge")],
-        recommended="A",
-        answers=[
+    base = {
+        "stop": "spec_questions",
+        "question": "Should the | field be required?",
+        "options": [CHEAP_A, COSTLY_C, Option("M", "merge it", action="merge")],
+        "recommended": "A",
+        "answers": [
             ModelAnswer("opus", "A", False, "the spec says optional", 0.12, 3400),
             ModelAnswer(
                 "pi:gpt-5@openai", None, False, "", 0.0, 0, error="no answer | timeout"
             ),
         ],
-        taken="A",
-        outcome="disagreed",
-        why="the models disagreed; took the recommendation",
-        commit="abc1234",
-        undo="git revert abc1234",
-    )
+        "taken": "A",
+        "outcome": "disagreed",
+        "why": "the models disagreed; took the recommendation",
+        "commit": "abc1234",
+        "undo": "git revert abc1234",
+    }
     base.update(over)
     return Decision(**base)
 
@@ -256,7 +266,10 @@ def test_parse_skips_other_lines_and_reads_several_entries():
         + render_entry(_decision(stop="split"), 2, NOW)
     )
     got = parse_entries(text)
-    assert [(e.n, e.decision.stop) for e in got] == [(1, "spec_questions"), (2, "split")]
+    assert [(e.n, e.decision.stop) for e in got] == [
+        (1, "spec_questions"),
+        (2, "split"),
+    ]
 
 
 def test_next_id():
@@ -314,7 +327,9 @@ def test_importing_the_module_makes_no_model_call():
         "import multiplai_core.decisions\n"
         "print('ok')\n"
     )
-    got = subprocess.run([sys.executable, "-c", code], capture_output=True, text=True)
+    got = subprocess.run(
+        [sys.executable, "-c", code], check=False, capture_output=True, text=True
+    )
     assert got.returncode == 0, got.stderr
     assert got.stdout.strip() == "ok"
 
@@ -326,7 +341,9 @@ def test_importing_the_module_loads_no_model_client():
         " 'claude_agent_sdk', 'anthropic') if m in sys.modules]\n"
         "assert not bad, bad\n"
     )
-    got = subprocess.run([sys.executable, "-c", code], capture_output=True, text=True)
+    got = subprocess.run(
+        [sys.executable, "-c", code], check=False, capture_output=True, text=True
+    )
     assert got.returncode == 0, got.stderr
 
 
