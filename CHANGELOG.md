@@ -20,6 +20,7 @@ not backfilled; their contents are recoverable from `git log`.
 
 ### Added
 
+- **`bash_check=` on `run_agent`** takes a function that is called with each `Bash` command before it runs. A returned string denies the call, and the agent sees that string as the reason; `None` or `""` lets the command run. It is installed as a `PreToolUse` hook on `Bash`, beside the `read_roots` hook when both are given. A check that raises lets the command run and logs a warning. Like `read_roots`, it refuses to start (`AgentRunError`) on an SDK without `HookMatcher`. The pi backend accepts it and does not enforce it. A backend registered with `register_agent_backend` receives `bash_check` like every other keyword, so one that lists its keywords instead of taking `**kwargs` must add it. Omitting it changes nothing.
 - **`prompt_cache_ttl=` on `AgentSDKClient.query` and `AnthropicAPIClient.query`** (`"5m"` or `"1h"`) sets the prompt-cache TTL for one call. On the SDK path it sets `CLAUDE_CODE_PROMPT_CACHE_TTL` for that call's CLI; on the API path it goes on the system prompt's cache breakpoint. Pass `"5m"` for one-shot calls whose cache nothing reads back: on a subscription the CLI writes the cache at 1h by default, which costs 2x input against 1.25x for 5m. Omitting it changes nothing. A client registered through `register_provider` does not take the keyword until it adds it.
 - `cacheable_system()` takes an optional `ttl`.
 
