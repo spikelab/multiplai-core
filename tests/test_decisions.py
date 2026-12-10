@@ -122,6 +122,14 @@ def test_an_answer_naming_no_listed_option_stops():
     assert (v.outcome, v.taken) == ("stop", None)
 
 
+def test_an_answer_with_no_option_and_no_error_stops():
+    """Both models giving no option must not read as agreement."""
+    none_a = ModelAnswer(model="opus", option=None, critical=False, why="")
+    none_b = ModelAnswer(model="fable", option=None, critical=False, why="")
+    v = verdict([CHEAP_A], "A", none_a, none_b)
+    assert (v.outcome, v.taken) == ("stop", None)
+
+
 def test_a_recommendation_naming_no_listed_option_is_refused():
     with pytest.raises(ValueError):
         verdict([CHEAP_A], "Z", answer("opus", "A"), answer("fable", "A"))
