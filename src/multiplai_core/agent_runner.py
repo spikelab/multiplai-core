@@ -42,6 +42,11 @@ resolves outside the given folders. A hook's deny holds under
 ``bypassPermissions`` (verified 2026-10-16 with a real call on
 claude-agent-sdk 0.2.139).
 
+``bash_check`` adds a ``PreToolUse`` hook on ``Bash``, on request: it calls the
+check with the command, and denies the call when the check returns a reason,
+which the agent sees. A check that raises lets the call through and logs a
+warning.
+
 An attempt whose error result says a connection error (``EAI_AGAIN``,
 ``ENOTFOUND``, ``ECONNRESET``, ...) or an HTTP 5xx is retried whatever
 ``max_attempts`` says, with a wait of 10 s that doubles up to 60 s, until 15
@@ -348,6 +353,41 @@ def _deny_outside(
                     f"{name} is limited to these folders: "
                     + ", ".join(os.fspath(r) for r in roots)
                 ),
+            }
+        }
+
+    return _hook
+
+
+def _deny_bash(
+    check: Callable[[str], str | None],
+    label: str,
+) -> Callable[..., Awaitable[dict[str, Any]]]:
+    """A PreToolUse hook that denies a Bash call ``check`` returns a reason for."""
+
+    async def _hook(
+        input_data: dict[str, Any], tool_use_id: Any, context: Any
+    ) -> dict[str, Any]:
+        command = (input_data.get("tool_input") or {}).get("command") or ""
+        try:
+            reason = check(str(command))
+        except Exception as e:  # noqa: BLE001 — a broken check must not stop every Bash call
+            logger.warning(
+                "run_agent [%s]: bash_check raised %s: %s; command allowed",
+                label,
+                type(e).__name__,
+                e,
+            )
+            return {}
+        if not reason:
+            return {}
+        # The command is not logged: it can hold a secret.
+        logger.info("run_agent [%s]: bash_check denied a Bash command", label)
+        return {
+            "hookSpecificOutput": {
+                "hookEventName": "PreToolUse",
+                "permissionDecision": "deny",
+                "permissionDecisionReason": reason,
             }
         }
 
@@ -933,6 +973,7 @@ async def run_agent(
     label: str = "agent",
     component: str = "",
     read_roots: Sequence[str | Path] | None = None,
+    bash_check: Callable[[str], str | None] | None = None,
 ) -> AgentRunResult:
     """Run one agent invocation via ``claude_agent_sdk.query()``.
 
@@ -984,6 +1025,12 @@ async def run_agent(
             (see :func:`path_allowed`). It limits those five tools only: a
             caller that also opens ``Bash`` is not bounded by it. ``None``
             (the default) installs no hook.
+        bash_check: Called with each ``Bash`` command before it runs. A
+            returned string denies the call, and the agent sees that string
+            as the reason; ``None`` or ``""`` lets it run. A check that raises
+            lets the call run and logs a warning. ``None`` (the default)
+            installs no hook. Needs the SDK's ``HookMatcher``, like
+            ``read_roots``; the pi backend accepts it and does not enforce it.
 
         model: Model ID or ``provider:model`` spec. ``None`` and Anthropic
             specs (bare, ``anthropic:``, ``claude:``) run on the Claude Agent
@@ -1040,6 +1087,7 @@ async def run_agent(
                 label=label,
                 component=component,
                 read_roots=read_roots,
+                bash_check=bash_check,
             )
             return await runner(prompt, **kwargs)
         model = parsed
@@ -1066,6 +1114,13 @@ async def run_agent(
             "HookMatcher, which the installed SDK lacks",
             reason="read_roots unsupported by installed SDK",
         )
+    if bash_check is not None and hook_matcher_cls is None:
+        # Fail closed, as for read_roots: the check could not be enforced.
+        raise AgentRunError(
+            f"run_agent [{label}]: bash_check needs claude-agent-sdk's "
+            "HookMatcher, which the installed SDK lacks",
+            reason="bash_check unsupported by installed SDK",
+        )
 
     effective_tools = list(allowed_tools or [])
     # Guard merged LAST so a caller's env can never clear it: the reversed
@@ -1086,17 +1141,22 @@ async def run_agent(
     prompt_bytes = len(prompt.encode("utf-8"))
     system_prompt_option = _system_prompt_option(system_prompt)
 
-    read_hooks: dict[str, list] | None = None
+    pre_tool_use: list = []
     if read_roots is not None:
         hook_cwd = str(cwd) if cwd is not None else str(_hook_session_dir())
-        read_hooks = {
-            "PreToolUse": [
-                hook_matcher_cls(
-                    matcher=_READ_ROOT_MATCHER,
-                    hooks=[_deny_outside(list(read_roots), hook_cwd, label)],
-                )
-            ]
-        }
+        pre_tool_use.append(
+            hook_matcher_cls(
+                matcher=_READ_ROOT_MATCHER,
+                hooks=[_deny_outside(list(read_roots), hook_cwd, label)],
+            )
+        )
+    if bash_check is not None:
+        pre_tool_use.append(
+            hook_matcher_cls(matcher="Bash", hooks=[_deny_bash(bash_check, label)])
+        )
+    tool_hooks: dict[str, list] | None = (
+        {"PreToolUse": pre_tool_use} if pre_tool_use else None
+    )
 
     # A name outside TOOL_UNIVERSE is either a tool added since the list was
     # last derived, or a typo. Both are worth a line in the log: the typo case
@@ -1205,8 +1265,8 @@ async def run_agent(
             opts_kwargs["effort"] = effort
         if thinking is not None:
             opts_kwargs["thinking"] = thinking
-        if read_hooks is not None:
-            opts_kwargs["hooks"] = read_hooks
+        if tool_hooks is not None:
+            opts_kwargs["hooks"] = tool_hooks
         # A TypeError here is a signature mismatch with the installed SDK
         # — deterministic, so retrying cannot help. Convert it immediately
         # to honor the documented Raises contract (AgentRunError/
