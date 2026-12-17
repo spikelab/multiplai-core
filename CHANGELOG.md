@@ -18,6 +18,8 @@ not backfilled; their contents are recoverable from `git log`.
 
 ## [Unreleased]
 
+## [0.31.1] – 2026-12-17
+
 ### Fixed
 
 - **`reserve_id` could hand two processes the same D<n>.** The number was written to `<decisions.md>.lock` after the lock was released, so a second process sharing the decisions.md (two children of one epic) could read the emptied file and reserve the same number; the global log then kept only one of the two decisions. The number is now flushed and fsynced before the lock is released.
@@ -1287,7 +1289,8 @@ not backfilled; their contents are recoverable from `git log`.
   agent run appends a priced record to the ledger. Defaults to `""`, which
   records nothing — existing calls are unaffected.
 
-[Unreleased]: https://github.com/spikelab/multiplai-core/compare/v0.31.0...HEAD
+[Unreleased]: https://github.com/spikelab/multiplai-core/compare/v0.31.1...HEAD
+[0.31.1]: https://github.com/spikelab/multiplai-core/compare/v0.31.0...v0.31.1
 [0.31.0]: https://github.com/spikelab/multiplai-core/compare/v0.30.0...v0.31.0
 [0.30.0]: https://github.com/spikelab/multiplai-core/compare/v0.29.1...v0.30.0
 [0.29.1]: https://github.com/spikelab/multiplai-core/compare/v0.29.0...v0.29.1
