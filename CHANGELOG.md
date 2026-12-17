@@ -18,6 +18,14 @@ not backfilled; their contents are recoverable from `git log`.
 
 ## [Unreleased]
 
+### Added
+
+- `Question.context_digest` identifies the question, options and inline evidence for replay. New decisions carry it through checkpoints and decisions.md; older entries read with an empty value. `Question.digest` still identifies related questions for past lookup.
+
+### Fixed
+
+- An open-answer comparison can join equivalent answers but no longer split exact matches, including matches with the recommendation.
+
 ## [0.31.1] – 2026-12-17
 
 ### Fixed

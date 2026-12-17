@@ -193,6 +193,7 @@ class Decision:
     branch: str = ""
     change: str = ""
     digest: str = ""
+    context_digest: str = ""
 
     def __post_init__(self) -> None:
         object.__setattr__(self, "options", tuple(self.options))
@@ -475,6 +476,8 @@ def render_entry(decision: Decision, n: int, now: datetime | None = None) -> str
     lines = [head, f"  - question: {_esc(d.question)}"]
     if d.kind:
         lines.append(f"  - kind: {_esc(d.kind)}")
+    if d.context_digest:
+        lines.append(f"  - context digest: {_esc(d.context_digest)}")
     for o in d.options:
         lines.append(f"  - option {o.id}: {_esc(o.text)}")
         if o.action:
@@ -533,7 +536,7 @@ _ANSWER = re.compile(r"^  - answer (?P<model>\S+): (?P<rest>.*)$")
 _SUB = re.compile(r"^    - (?P<key>action|expensive): (?P<value>.*)$")
 _KEY = re.compile(
     r"^  - (?P<key>question|kind|recommended by|recommended why|recommended|outcome"
-    r"|commit): ?(?P<value>.*)$"
+    r"|context digest|commit): ?(?P<value>.*)$"
 )
 _GROUPS = re.compile(r"^  - groups: (?P<rest>.*)$")
 _MEMORY = re.compile(r"^  - memory: (?P<rest>.*)$")
@@ -653,6 +656,7 @@ def _parse_block(head: re.Match, at: str, body: list[str]) -> Entry:
         commit=keys.get("commit", ""),
         undo=_labelled(undo_p, "undo"),
         kind=keys.get("kind", ""),
+        context_digest=keys.get("context digest", ""),
         recommended_by=keys.get("recommended by", ""),
         recommended_why=keys.get("recommended why", ""),
         groups=groups,
@@ -1011,6 +1015,11 @@ class Question:
             ]
         )
         return hashlib.sha256(body.encode()).hexdigest()
+
+    @property
+    def context_digest(self) -> str:
+        """Replay identity includes inline evidence; past lookup deliberately does not."""
+        return hashlib.sha256((self.digest + self.context).encode()).hexdigest()
 
 
 class CallResult(NamedTuple):
@@ -1383,8 +1392,14 @@ async def group_answers(
             why = "the comparison did not list every answer once"
             continue
         data = _payload(result.payload) or {}
+        # Comparison can merge exact groups, never split them.
+        merged = [{to_label[x] for x in g} for g in groups]
+        for exact in folded:
+            if len(exact) > 1:
+                joined = set().union(*(g for g in merged if g & exact))
+                merged = [g for g in merged if not g & exact] + [joined]
         return (
-            [{to_label[x] for x in g} for g in groups],
+            merged,
             (match_model, spent, _one_line(str(data.get("why", "")))),
         )
     return folded, (match_model, spent, why + "; kept the exact-text groups")
@@ -1458,6 +1473,7 @@ def _decision(question: Question, **fields: Any) -> Decision:
         branch=question.branch,
         change=question.change,
         digest=question.digest,
+        context_digest=question.context_digest,
         **fields,
     )
 
