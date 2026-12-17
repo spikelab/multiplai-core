@@ -18,6 +18,11 @@ not backfilled; their contents are recoverable from `git log`.
 
 ## [Unreleased]
 
+### Fixed
+
+- **`reserve_id` could hand two processes the same D<n>.** The number was written to `<decisions.md>.lock` after the lock was released, so a second process sharing the decisions.md (two children of one epic) could read the emptied file and reserve the same number; the global log then kept only one of the two decisions. The number is now flushed and fsynced before the lock is released.
+- **A resumed decision could be written twice.** `append_entry` skipped an entry only when it repeated the file's last header, so a run resumed after another run wrote D2 appended its D1 again; a decision entry (one with a D<n>) is now skipped when any header of the file says the same. Other lines keep the last-header rule. In the global log, a decision or correction line already in an earlier month's file is no longer written again into the new month's file (a run resumed after the month changed).
+
 ## [0.31.0] – 2026-12-17
 
 ### Added

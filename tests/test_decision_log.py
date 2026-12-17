@@ -78,6 +78,19 @@ def test_a_correction_is_written_once(tmp_path):
     assert [r["how"] for r in lines(tmp_path)] == ["answer", "undo"]
 
 
+def test_a_line_written_last_month_is_not_written_again_this_month(tmp_path):
+    """Review finding M12: a run resumed after the month changed writes its
+    decision and its correction once, not once per month file."""
+    a = asked(question())
+    nxt = datetime(2027, 1, 2, tzinfo=UTC)
+    kw = {"how": "answer", "answer": "x", "keep_days": KEEP, "root": tmp_path}
+    assert L.append_decision(a, tool="t", keep_days=KEEP, now=NOW, root=tmp_path)
+    assert L.append_correction("shop/feat-x#D1", now=NOW, **kw)
+    assert not L.append_decision(a, tool="t", keep_days=KEEP, now=nxt, root=tmp_path)
+    assert not L.append_correction("shop/feat-x#D1", now=nxt, **kw)
+    assert len(lines(tmp_path)) == 2
+
+
 def test_a_correction_must_say_how(tmp_path):
     import pytest
 

@@ -712,11 +712,23 @@ def _last_rest(text: str) -> str | None:
     return rests[-1] if rests else None
 
 
+def _written(text: str, rest: str) -> bool:
+    """Whether *text* already holds a header saying *rest*, its time aside: a
+    decision entry (with a D<n>) anywhere in the file, another line only as
+    the last header."""
+    if not _HEAD.match(rest):
+        return _last_rest(text) == rest
+    return any(
+        (m := HEADER_RE.match(line)) and m["rest"] == rest for line in text.splitlines()
+    )
+
+
 def append_entry(path: Path, entry: str) -> bool:
     """Append *entry* (from `render_entry`) to *path*, creating its folder,
-    and fsync it. False, and nothing written, when the file's last header line
-    already says what *entry*'s header says, its time aside: a run stopped
-    after writing an entry and resumed writes it once.
+    and fsync it. False, and nothing written, when the file already holds
+    what *entry*'s header says, its time aside: for a decision entry (with a
+    D<n>) any header of the file, so a run resumed after another run wrote a
+    later entry writes its own once; for another line, the last header.
 
     Under an exclusive `flock` on the file, so the check and the write are one
     step for two writers on one machine."""
@@ -731,7 +743,7 @@ def append_entry(path: Path, entry: str) -> bool:
         try:
             f.seek(0)
             text = f.read()
-            if _last_rest(text) == top["rest"]:
+            if _written(text, top["rest"]):
                 return False
             prefix = "\n" if text and not text.endswith("\n") else ""
             f.write(prefix + (entry if entry.endswith("\n") else entry + "\n"))
@@ -1424,6 +1436,10 @@ def reserve_id(path: Path) -> int:
             f.seek(0)
             f.truncate()
             f.write(str(n))
+            # On disk before the lock is released: another process reads the
+            # file as soon as it holds the lock.
+            f.flush()
+            os.fsync(f.fileno())
         finally:
             fcntl.flock(f, fcntl.LOCK_UN)
     return n
