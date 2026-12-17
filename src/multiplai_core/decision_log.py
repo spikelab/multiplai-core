@@ -36,7 +36,7 @@ from datetime import UTC, datetime, timedelta
 from pathlib import Path
 
 from .decision_memory import words
-from .decisions import Asked, Question, taken_answer
+from .decisions import Asked, Question, _fold, taken_answer
 from .runs import folder_name
 
 LOG_DIR = "decisions"
@@ -101,6 +101,21 @@ def _same(a: Mapping, b: Mapping) -> bool:
     return all(a.get(k) == b.get(k) for k in ("of", "how", "answer"))
 
 
+def _holds(path: Path, record: Mapping) -> bool:
+    """Whether the month file *path* already has *record*'s line."""
+    try:
+        text = path.read_text(encoding="utf-8")
+    except OSError:
+        return False
+    for old in text.splitlines():
+        try:
+            if _same(json.loads(old), record):
+                return True
+        except ValueError:
+            continue
+    return False
+
+
 def _append(
     record: dict, *, keep_days: int, now: datetime | None, root: Path | None
 ) -> bool:
@@ -110,6 +125,11 @@ def _append(
     path = _month_file(root, now)
     new = not path.exists()
     line = json.dumps(record, ensure_ascii=False, sort_keys=True)
+    # A run resumed after the month changed: its line may be in an earlier
+    # month's file.
+    for other in sorted(root.glob("*.jsonl")):
+        if other != path and _FILE_RE.match(other.name) and _holds(other, record):
+            return False
     with path.open("a+", encoding="utf-8") as f:
         fcntl.flock(f.fileno(), fcntl.LOCK_EX)
         try:
@@ -295,7 +315,9 @@ def similar(
     else the taken answer), from the same repository when *scope* is `repo`.
     A model-made decision of the same change and the same question (same
     digest) is left out: its answer is this question's earlier
-    recommendation. Score: the distinct words the two questions share, +2
+    recommendation. So is a model-made decision of the same change whose
+    answer is this question's recommendation (case and spaces aside): an
+    earlier stop's answer that became this recommendation. Score: the distinct words the two questions share, +2
     for the same stop, doubled when a person decided or corrected it; kept
     at *min_score* or more, best first, newest first among equals."""
     rows = list(read_records(root) if records is None else records)
@@ -305,6 +327,16 @@ def similar(
             corrections.setdefault(rec["of"], rec)
     wanted = words(question.text)
     repo = folder_name(question.repo or "unknown")
+    # The recommendation as an answer would read: its text, or for a closed
+    # question its option's text.
+    recommended = {
+        _fold(t)
+        for t in (
+            question.recommended,
+            *(o.text for o in question.options if o.id == question.recommended),
+        )
+        if t
+    }
     found: list[tuple[int, int, PastDecision]] = []
     for i, rec in enumerate(rows):
         if rec.get("type") != "decision" or not isinstance(rec.get("id"), str):
@@ -317,12 +349,13 @@ def similar(
         if not answer.strip():
             continue
         same_change = (
-            rec.get("repo") == question.repo
-            and rec.get("branch") == question.branch
-            and rec.get("question_digest") == question.digest
+            rec.get("repo") == question.repo and rec.get("branch") == question.branch
         )
         if same_change and fix is None:
-            continue
+            if rec.get("question_digest") == question.digest:
+                continue
+            if _fold(answer) in recommended:
+                continue
         score = len(wanted & words(str(rec.get("question", ""))))
         score += 2 if rec.get("stop") == question.stop else 0
         score *= 2 if person else 1
