@@ -18,6 +18,8 @@ not backfilled; their contents are recoverable from `git log`.
 
 ## [Unreleased]
 
+## [0.31.0] – 2026-12-17
+
 ### Added
 
 - **The decision process, for any number of models** (`multiplai_core.decisions`). `decide(question, settings=, call=, path=)` asks every configured model the same `Question` and returns an `Asked` under a D<n> reserved in the change's decisions.md. A `Question` is `closed` (options listed, the recommended one not marked) or `open` (no options; each model writes its answer). The models never see the recommendation or its reason. `quorum` then takes the answer of a group holding more than half of the N models and at least two of them; else the recommendation when any model's answer matches it; else it stops for a person. With one model, its answer is taken only when it matches the recommendation. Open answers are grouped by exact text after folding case and whitespace, and otherwise by one no-tools call on `match_model` (`render_match_prompt`, `MATCH_SCHEMA`). You pass `call(model, prompt, schema) -> CallResult`, which asks one model through your own SDK wrapper, so the spend stays in your ledger; core still makes no model call itself. A failed answer is asked once more.
@@ -1279,7 +1281,8 @@ not backfilled; their contents are recoverable from `git log`.
   agent run appends a priced record to the ledger. Defaults to `""`, which
   records nothing — existing calls are unaffected.
 
-[Unreleased]: https://github.com/spikelab/multiplai-core/compare/v0.30.0...HEAD
+[Unreleased]: https://github.com/spikelab/multiplai-core/compare/v0.31.0...HEAD
+[0.31.0]: https://github.com/spikelab/multiplai-core/compare/v0.30.0...v0.31.0
 [0.30.0]: https://github.com/spikelab/multiplai-core/compare/v0.29.1...v0.30.0
 [0.29.1]: https://github.com/spikelab/multiplai-core/compare/v0.29.0...v0.29.1
 [0.29.0]: https://github.com/spikelab/multiplai-core/compare/v0.28.0...v0.29.0
