@@ -187,6 +187,20 @@ def test_open_answers_equal_after_folding_need_no_comparison(tmp_path):
     assert len(call.calls) == 2
 
 
+def test_matcher_cannot_split_an_exact_recommendation(tmp_path):
+    q = open_q()
+    call = FakeCall(
+        {
+            "m1": [says(q.recommended.upper())],
+            "m2": [says("Allow new loans.")],
+            "judge": [{"groups": [["1"], ["2"], ["3"]], "why": "all differ"}],
+        }
+    )
+    d = run(q, call, settings("m1", "m2", match_model="judge"), tmp_path).decision
+    assert (d.outcome, d.taken) == ("disagreed", RECOMMENDED)
+    assert any(set(g) == {"m1", RECOMMENDED} for g in d.groups)
+
+
 def test_open_answers_that_differ_are_grouped_by_one_call(tmp_path):
     q = open_q()
     labels = D.match_labels(q, 3)  # m1, m2, recommendation
@@ -425,6 +439,17 @@ def test_asked_reads_a_record_saved_by_0_30_0():
     }
     back = Asked.from_record(old)
     assert back.n == 4 and back.decision.taken == "fix" and back.decision.kind == ""
+
+
+def test_context_digest_survives_entry_without_changing_past_lookup(tmp_path):
+    q = open_q(context="one shelf")
+    other = open_q(context="two shelves")
+    d = run(
+        q, FakeCall({"m1": [says(q.recommended)]}), settings("m1"), tmp_path
+    ).decision
+    (entry,) = parse_entries(render_entry(d, 1, NOW))
+    assert entry.decision.context_digest == q.context_digest != other.context_digest
+    assert q.digest == other.digest
 
 
 def test_an_entry_with_every_new_line_round_trips(tmp_path):
