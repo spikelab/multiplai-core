@@ -94,7 +94,7 @@ from .untrusted import (
 )
 
 if TYPE_CHECKING:  # pragma: no cover — for type checkers only; runtime is lazy
-    from . import decisions, runs
+    from . import decision_log, decision_memory, decisions, runs
     from .agent_runner import (
         MAX_PROMPT_BYTES,
         TOOL_UNIVERSE,
@@ -299,6 +299,8 @@ _LAZY_ATTRS: dict[str, str] = {
     ),
     "runs": "runs",
     "decisions": "decisions",
+    "decision_log": "decision_log",
+    "decision_memory": "decision_memory",
 }
 
 
@@ -480,7 +482,11 @@ __all__ = [
     "write_change_meta",
     # one line per pipeline run in <data_dir>/runs.jsonl, read by the viewers
     "runs",
-    # two models decide a pipeline stop; the decisions.md entries
+    # the decision process: models decide a question without a person
     "decisions",
+    # the global decision log under <data_dir>/decisions/
+    "decision_log",
+    # the memory sections a decision's prompt may hold
+    "decision_memory",
     "__version__",
 ]
