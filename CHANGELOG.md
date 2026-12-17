@@ -18,6 +18,8 @@ not backfilled; their contents are recoverable from `git log`.
 
 ## [Unreleased]
 
+## [0.31.2] – 2026-12-17
+
 ### Added
 
 - `Question.context_digest` identifies the question, options and inline evidence for replay. New decisions carry it through checkpoints and decisions.md; older entries read with an empty value. `Question.digest` still identifies related questions for past lookup.
@@ -1297,7 +1299,8 @@ not backfilled; their contents are recoverable from `git log`.
   agent run appends a priced record to the ledger. Defaults to `""`, which
   records nothing — existing calls are unaffected.
 
-[Unreleased]: https://github.com/spikelab/multiplai-core/compare/v0.31.1...HEAD
+[Unreleased]: https://github.com/spikelab/multiplai-core/compare/v0.31.2...HEAD
+[0.31.2]: https://github.com/spikelab/multiplai-core/compare/v0.31.1...v0.31.2
 [0.31.1]: https://github.com/spikelab/multiplai-core/compare/v0.31.0...v0.31.1
 [0.31.0]: https://github.com/spikelab/multiplai-core/compare/v0.30.0...v0.31.0
 [0.30.0]: https://github.com/spikelab/multiplai-core/compare/v0.29.1...v0.30.0
