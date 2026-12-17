@@ -78,6 +78,19 @@ def test_a_correction_is_written_once(tmp_path):
     assert [r["how"] for r in lines(tmp_path)] == ["answer", "undo"]
 
 
+def test_a_line_written_last_month_is_not_written_again_this_month(tmp_path):
+    """Review finding M12: a run resumed after the month changed writes its
+    decision and its correction once, not once per month file."""
+    a = asked(question())
+    nxt = datetime(2027, 1, 2, tzinfo=UTC)
+    kw = {"how": "answer", "answer": "x", "keep_days": KEEP, "root": tmp_path}
+    assert L.append_decision(a, tool="t", keep_days=KEEP, now=NOW, root=tmp_path)
+    assert L.append_correction("shop/feat-x#D1", now=NOW, **kw)
+    assert not L.append_decision(a, tool="t", keep_days=KEEP, now=nxt, root=tmp_path)
+    assert not L.append_correction("shop/feat-x#D1", now=nxt, **kw)
+    assert len(lines(tmp_path)) == 2
+
+
 def test_a_correction_must_say_how(tmp_path):
     import pytest
 
@@ -147,6 +160,51 @@ def test_similar_skips_a_model_answer_to_the_same_question_in_the_same_change(tm
         "person",
         "a person said so",
     )
+
+
+def test_similar_skips_a_model_answer_in_the_same_change_that_is_the_recommendation(
+    tmp_path,
+):
+    """Review finding M11: an earlier model-made decision of the same change
+    (another stop, another question) whose answer is this question's
+    recommendation is that recommendation in disguise: never shown."""
+    first = Question(
+        stop="interview",
+        text="Should the export include archived rows at all?",
+        kind="open",
+        recommended="Include them",
+        repo="shop",
+        branch="feat-x",
+        change="feat-x",
+    )
+    d = asked(first, taken="majority")
+    d = Asked(
+        1,
+        Decision(
+            **{
+                **d.decision.__dict__,
+                "options": (),
+                "answers": [
+                    ModelAnswer("m1", "", False, "w", text="include archived rows")
+                ],
+            }
+        ),
+    )
+    L.append_decision(d, tool="t", keep_days=KEEP, now=NOW, root=tmp_path)
+    later = Question(
+        stop="questions",
+        text="Should the export include archived rows?",
+        kind="open",
+        recommended="Include  ARCHIVED rows",
+        repo="shop",
+        branch="feat-x",
+        change="feat-x",
+    )
+    assert L.similar(later, root=tmp_path, min_score=1) == []
+    other = Question(**{**later.__dict__, "recommended": "leave them out"})
+    assert [p.id for p in L.similar(other, root=tmp_path, min_score=1)] == [
+        "shop/feat-x#D1"
+    ]
 
 
 def test_similar_ranks_person_decisions_first_and_drops_weak_matches(tmp_path):
