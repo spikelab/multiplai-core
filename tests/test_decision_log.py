@@ -162,6 +162,51 @@ def test_similar_skips_a_model_answer_to_the_same_question_in_the_same_change(tm
     )
 
 
+def test_similar_skips_a_model_answer_in_the_same_change_that_is_the_recommendation(
+    tmp_path,
+):
+    """Review finding M11: an earlier model-made decision of the same change
+    (another stop, another question) whose answer is this question's
+    recommendation is that recommendation in disguise: never shown."""
+    first = Question(
+        stop="interview",
+        text="Should the export include archived rows at all?",
+        kind="open",
+        recommended="Include them",
+        repo="shop",
+        branch="feat-x",
+        change="feat-x",
+    )
+    d = asked(first, taken="majority")
+    d = Asked(
+        1,
+        Decision(
+            **{
+                **d.decision.__dict__,
+                "options": (),
+                "answers": [
+                    ModelAnswer("m1", "", False, "w", text="include archived rows")
+                ],
+            }
+        ),
+    )
+    L.append_decision(d, tool="t", keep_days=KEEP, now=NOW, root=tmp_path)
+    later = Question(
+        stop="questions",
+        text="Should the export include archived rows?",
+        kind="open",
+        recommended="Include  ARCHIVED rows",
+        repo="shop",
+        branch="feat-x",
+        change="feat-x",
+    )
+    assert L.similar(later, root=tmp_path, min_score=1) == []
+    other = Question(**{**later.__dict__, "recommended": "leave them out"})
+    assert [p.id for p in L.similar(other, root=tmp_path, min_score=1)] == [
+        "shop/feat-x#D1"
+    ]
+
+
 def test_similar_ranks_person_decisions_first_and_drops_weak_matches(tmp_path):
     base = question(branch="feat-a")
     L.append_decision(
