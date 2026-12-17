@@ -308,6 +308,31 @@ def test_append_writes_nothing_when_the_last_header_is_the_same(tmp_path):
     assert len(parse_entries(path.read_text(encoding="utf-8"))) == 2
 
 
+def test_append_writes_a_decision_entry_once_after_a_later_one(tmp_path):
+    """Review finding M12: D1 written again after another run wrote D2 (a
+    resumed run replaying its saved decision) appends nothing."""
+    path = tmp_path / "decisions.md"
+    assert append_entry(path, render_entry(_decision(), 1, NOW))
+    assert append_entry(path, render_entry(_decision(), 2, NOW))
+    later = datetime(2026, 12, 11, tzinfo=UTC)
+    before = path.read_text(encoding="utf-8")
+    assert append_entry(path, render_entry(_decision(), 1, later)) is False
+    assert path.read_text(encoding="utf-8") == before
+
+
+def test_append_repeats_an_action_line_that_is_not_the_last(tmp_path):
+    """A line with no D<n> (an action a person logs) is a duplicate only of
+    the last line: the same action logged again later is a new line."""
+    path = tmp_path / "decisions.md"
+    assert append_entry(
+        path, "- 2026-12-10T09:00:00Z | restart_watch | why: w | undo: u\n"
+    )
+    assert append_entry(path, render_entry(_decision(), 1, NOW))
+    assert append_entry(
+        path, "- 2026-12-11T09:00:00Z | restart_watch | why: w | undo: u\n"
+    )
+
+
 def test_append_starts_on_a_new_line(tmp_path):
     path = tmp_path / "decisions.md"
     path.write_text("# notes", encoding="utf-8")

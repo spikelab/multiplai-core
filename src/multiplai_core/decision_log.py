@@ -101,6 +101,21 @@ def _same(a: Mapping, b: Mapping) -> bool:
     return all(a.get(k) == b.get(k) for k in ("of", "how", "answer"))
 
 
+def _holds(path: Path, record: Mapping) -> bool:
+    """Whether the month file *path* already has *record*'s line."""
+    try:
+        text = path.read_text(encoding="utf-8")
+    except OSError:
+        return False
+    for old in text.splitlines():
+        try:
+            if _same(json.loads(old), record):
+                return True
+        except ValueError:
+            continue
+    return False
+
+
 def _append(
     record: dict, *, keep_days: int, now: datetime | None, root: Path | None
 ) -> bool:
@@ -110,6 +125,11 @@ def _append(
     path = _month_file(root, now)
     new = not path.exists()
     line = json.dumps(record, ensure_ascii=False, sort_keys=True)
+    # A run resumed after the month changed: its line may be in an earlier
+    # month's file.
+    for other in sorted(root.glob("*.jsonl")):
+        if other != path and _FILE_RE.match(other.name) and _holds(other, record):
+            return False
     with path.open("a+", encoding="utf-8") as f:
         fcntl.flock(f.fileno(), fcntl.LOCK_EX)
         try:
