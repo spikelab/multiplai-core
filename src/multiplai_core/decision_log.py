@@ -36,7 +36,7 @@ from datetime import UTC, datetime, timedelta
 from pathlib import Path
 
 from .decision_memory import words
-from .decisions import Asked, Question, taken_answer
+from .decisions import Asked, Question, _fold, taken_answer
 from .runs import folder_name
 
 LOG_DIR = "decisions"
@@ -315,7 +315,9 @@ def similar(
     else the taken answer), from the same repository when *scope* is `repo`.
     A model-made decision of the same change and the same question (same
     digest) is left out: its answer is this question's earlier
-    recommendation. Score: the distinct words the two questions share, +2
+    recommendation. So is a model-made decision of the same change whose
+    answer is this question's recommendation (case and spaces aside): an
+    earlier stop's answer that became this recommendation. Score: the distinct words the two questions share, +2
     for the same stop, doubled when a person decided or corrected it; kept
     at *min_score* or more, best first, newest first among equals."""
     rows = list(read_records(root) if records is None else records)
@@ -325,6 +327,16 @@ def similar(
             corrections.setdefault(rec["of"], rec)
     wanted = words(question.text)
     repo = folder_name(question.repo or "unknown")
+    # The recommendation as an answer would read: its text, or for a closed
+    # question its option's text.
+    recommended = {
+        _fold(t)
+        for t in (
+            question.recommended,
+            *(o.text for o in question.options if o.id == question.recommended),
+        )
+        if t
+    }
     found: list[tuple[int, int, PastDecision]] = []
     for i, rec in enumerate(rows):
         if rec.get("type") != "decision" or not isinstance(rec.get("id"), str):
@@ -337,12 +349,13 @@ def similar(
         if not answer.strip():
             continue
         same_change = (
-            rec.get("repo") == question.repo
-            and rec.get("branch") == question.branch
-            and rec.get("question_digest") == question.digest
+            rec.get("repo") == question.repo and rec.get("branch") == question.branch
         )
         if same_change and fix is None:
-            continue
+            if rec.get("question_digest") == question.digest:
+                continue
+            if _fold(answer) in recommended:
+                continue
         score = len(wanted & words(str(rec.get("question", ""))))
         score += 2 if rec.get("stop") == question.stop else 0
         score *= 2 if person else 1
