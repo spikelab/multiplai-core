@@ -18,6 +18,25 @@ not backfilled; their contents are recoverable from `git log`.
 
 ## [Unreleased]
 
+### Changed
+
+- The `opus` and `sonnet` family names now expand to `claude-opus-5-6` and
+  `claude-sonnet-5-6` (were the 5.5 IDs). An ID you write out in full is used
+  as written.
+
+### Added
+
+- Bundled list prices for `claude-opus-5-6` ($4/$20, cache read $0.20) and
+  `claude-sonnet-5-6` ($2/$10, cache read $0.10), from
+  <https://platform.claude.com/docs/en/about-claude/pricing.md>, read
+  2026-12-24. Before this, the offline table priced `claude-opus-5-6` at the
+  Claude Opus 5 rates, because it matched that entry by prefix.
+
+### Fixed
+
+- The bundled cache-read price of `claude-sonnet-5-5` is $0.10 per MTok, not
+  the $0.20 the default multiplier gave.
+
 ## [0.31.2] – 2026-12-17
 
 ### Added

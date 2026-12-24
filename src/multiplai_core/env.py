@@ -197,10 +197,12 @@ def resolve_model(requested: str, ceiling: str | None = None) -> str:
 # is `claude-fable-5-1`. haiku/sonnet/opus moved to the 5.5 generation on
 # 2026-10-31, IDs from the same catalog (cached 2026-10-06). fable moved to
 # Claude Fable 5.2 (`claude-fable-5-2`) on 2026-11-14, catalog cached 2026-11-03.
+# sonnet/opus moved to 5.6 on 2026-12-24, IDs from the official pricing page
+# and the claude-api catalog (cached 2026-12-10).
 CURRENT_MODEL = {
     "haiku": "claude-haiku-5-5",
-    "sonnet": "claude-sonnet-5-5",
-    "opus": "claude-opus-5-5",
+    "sonnet": "claude-sonnet-5-6",
+    "opus": "claude-opus-5-6",
     "fable": "claude-fable-5-2",
 }
 
