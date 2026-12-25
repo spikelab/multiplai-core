@@ -34,15 +34,14 @@ How the arguments map onto Pi:
 - A run loads no instructions from the working directory and leaves out the
   user's own additions to Pi (:data:`ISOLATION_FLAGS`), as the SDK path does
   with ``setting_sources=[]``: no ``AGENTS.md``/``CLAUDE.md``, no project
-  ``.pi/`` files, no skills, prompt templates or MCP servers, and no extensions
-  except the ones named here: pi-web-access when web tools are asked for
-  (:func:`web_access_extension`), Pi's built-in ``llama.cpp`` provider when the
-  spec names it, and the gating extension below. A provider that only one of
-  the user's own extensions registers is therefore not available. Two limits:
-  when web tools are asked for and pi-web-access is not in Pi's npm directory,
-  all of the user's extensions load, because one of them must be it; and a
-  ``SYSTEM.md`` or ``APPEND_SYSTEM.md`` in Pi's agent directory still applies,
-  because Pi has no flag that leaves it out and keeps the default prompt.
+  ``.pi/`` files, no ``SYSTEM.md``, skills, prompt templates or MCP servers,
+  and no extensions except the ones named here: pi-web-access when web tools
+  are asked for (:func:`web_access_extension`), Pi's built-in ``llama.cpp``
+  provider when the spec names it, and the gating extension below. A provider
+  that only one of the user's own extensions registers is therefore not
+  available. One limit: when web tools are asked for and pi-web-access is not
+  in Pi's npm directory, all of the user's extensions load, because one of them
+  must be it.
 - ``max_turns`` → Pi has no such flag, so this side counts turns and sends
   ``abort``. A run cut off with tool results the model has not seen raises
   :class:`~multiplai_core.agent_runner.AgentRunError` with the reason "Reached
@@ -138,6 +137,12 @@ ISOLATION_FLAGS = (
     "--no-skills",
     "--no-prompt-templates",
     "--no-approve",  # .pi/ in the working directory, even a saved-as-trusted one
+    # An empty value keeps Pi's default prompt and skips the user's SYSTEM.md
+    # and APPEND_SYSTEM.md (pi 1.2.0 and 1.11.0).
+    "--system-prompt",
+    "",
+    "--append-system-prompt",
+    "",
 )
 
 # Pi's own provider for a llama.cpp server is a built-in extension, which

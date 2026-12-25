@@ -277,6 +277,9 @@ class TestIsolation:
         argv = self._argv(stub, allowed_tools=tools)
         assert self.CUT < set(argv)
         assert "--no-extensions" in argv and "--extension" not in argv
+        # Empty: Pi's own default prompt, without the user's SYSTEM.md files.
+        assert argv[argv.index("--system-prompt") + 1] == ""
+        assert argv[argv.index("--append-system-prompt") + 1] == ""
 
     def test_web_tools_load_only_the_web_access_extension(self, stub, agent_dir):
         package = agent_dir / "npm" / "node_modules" / "pi-web-access"
