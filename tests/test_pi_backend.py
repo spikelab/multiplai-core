@@ -252,6 +252,67 @@ class TestArgv:
         assert argv[-3:] == ["--no-extensions", "--extension", "/g.ts"]
 
 
+class TestIsolation:
+    """A run loads no instructions from its working directory and nothing personal."""
+
+    CUT = frozenset(
+        {"--no-context-files", "--no-skills", "--no-prompt-templates", "--no-approve"}
+    )
+
+    @pytest.fixture
+    def agent_dir(self, monkeypatch, tmp_path):
+        d = tmp_path / "pi-agent"
+        d.mkdir()
+        monkeypatch.setenv("PI_CODING_AGENT_DIR", str(d))
+        monkeypatch.delenv("MULTIPLAI_PI_GATE_EXT", raising=False)
+        return d
+
+    def _argv(self, stub, **kw):
+        stub["script"] += [_assistant_end("ok"), TURN_END, SETTLED]
+        _run(run_agent("p", **{"model": SPEC, **kw}))
+        return stub["argv"]
+
+    @pytest.mark.parametrize("tools", [None, ["Read", "Bash"]])
+    def test_a_run_loads_no_context_skills_or_extensions(self, stub, agent_dir, tools):
+        argv = self._argv(stub, allowed_tools=tools)
+        assert self.CUT < set(argv)
+        assert "--no-extensions" in argv and "--extension" not in argv
+
+    def test_web_tools_load_only_the_web_access_extension(self, stub, agent_dir):
+        package = agent_dir / "npm" / "node_modules" / "pi-web-access"
+        package.mkdir(parents=True)
+        argv = self._argv(stub, allowed_tools=["Read", "WebSearch"])
+        assert self.CUT < set(argv) and "--no-extensions" in argv
+        assert argv[argv.index("-t") + 1] == "read,web_search"
+        assert argv.count("--extension") == 1
+        assert argv[argv.index("--extension") + 1] == str(package)
+
+    def test_web_tools_installed_elsewhere_keep_pis_own_discovery(
+        self, stub, agent_dir, caplog
+    ):
+        # A git or global install: turning discovery off would take the tools away.
+        argv = self._argv(stub, allowed_tools=["WebFetch"])
+        assert self.CUT < set(argv) and "--no-extensions" not in argv
+        assert "pi-web-access" in caplog.text
+
+    def test_llama_cpp_provider_still_loads(self, stub, agent_dir):
+        # Pi registers it in a built-in extension, which --no-extensions disables.
+        argv = self._argv(stub, model="pi:some-model@llama.cpp")
+        assert "--no-extensions" in argv
+        assert argv[argv.index("--extension") + 1] == "builtin:llama.cpp"
+
+    def test_gate_extension_still_replaces_every_other_extension(
+        self, stub, agent_dir, monkeypatch, tmp_path
+    ):
+        gate = tmp_path / "gate.ts"
+        gate.write_text("")
+        monkeypatch.setenv("MULTIPLAI_PI_GATE_EXT", str(gate))
+        (agent_dir / "npm" / "node_modules" / "pi-web-access").mkdir(parents=True)
+        argv = self._argv(stub, allowed_tools=["Bash", "WebSearch"])
+        assert argv[-3:] == ["--no-extensions", "--extension", str(gate)]
+        assert argv.count("--extension") == 1
+
+
 class TestFraming:
     def test_frame_split_across_reads(self):
         f = LineFramer()
@@ -321,6 +382,35 @@ class TestAssistantText:
             ),
         ]
         assert pb.assistant_text(events) == "answer"
+
+    @staticmethod
+    def _message(kind, stamp, text, stop=None):
+        content = [{"type": "text", "text": text}] if text else []
+        message = {"role": "assistant", "timestamp": stamp, "content": content}
+        return {"type": kind, "message": {**message, "stopReason": stop}}
+
+    def _text(self, *messages):
+        return pb.assistant_text([_ev(i, m) for i, m in enumerate(messages)])
+
+    def test_half_answer_is_dropped_once_a_retry_answers(self):
+        m = self._message
+        first = m("message_end", 1, "Let me look.", "toolUse")
+        broken = [
+            m("message_update", 2, "The ans"),
+            m("message_end", 2, "The answ", "error"),
+            m("turn_end", 2, "The answ", "error"),  # Pi repeats the message here
+        ]
+        good = m("message_end", 3, "The answer is 4.", "stop")
+        assert self._text(first, *broken, good) == "Let me look.\nThe answer is 4."
+        # A retry that goes on with a tool call has replaced it too.
+        assert self._text(*broken, m("message_end", 3, "", "toolUse")) == ""
+
+    def test_half_answer_is_kept_when_nothing_replaced_it(self):
+        m = self._message
+        broken = m("message_end", 1, "The ans", "error")
+        assert self._text(broken) == "The ans"
+        assert self._text(broken, m("message_start", 2, "")) == "The ans"
+        assert self._text(broken, m("message_end", 2, "", "error")) == "The ans"
 
 
 class TestUsage:
@@ -593,6 +683,100 @@ class TestRun:
         assert stub["transport"].sent.count({"type": "abort"}) == 1
         assert r.turns == 2
         assert "late" in r.text  # in-flight events after abort are kept
+
+    def _cut_off(self, stub, settled, **kw):
+        stub["script"] += [
+            _assistant_end(
+                "I will edit both files.",
+                tool_calls=[("edit", {"path": "a.py"})],
+                stop="toolUse",
+                usage=_usage(10, 2, cost=0.001),
+            ),
+            *_tool("edit", {"path": "a.py", "oldText": "a", "newText": "b"}),
+            TURN_END,
+            settled,
+        ]
+        return _run(
+            run_agent(
+                "p",
+                model=SPEC,
+                allowed_tools=["Edit"],
+                max_turns=1,
+                retry_backoff_s=0,
+                **kw,
+            )
+        )
+
+    @pytest.mark.parametrize("settled", [SETTLED, {**SETTLED, "aborted": True}])
+    def test_max_turns_with_work_pending_raises_and_is_not_retried(self, stub, settled):
+        with pytest.raises(AgentRunError) as exc:
+            self._cut_off(stub, settled, max_attempts=3)
+        # The text callers look for, the same as Claude Code's.
+        assert "Reached maximum number of turns (1)" in exc.value.reason
+        assert not isinstance(exc.value, AgentRunTimeout)
+        assert exc.value.partial.files_changed == ["a.py"]
+        assert exc.value.partial.usage.cost_usd == pytest.approx(0.001)
+        assert exc.value.attempts == 1 and stub["opens"] == 1
+
+    def test_a_run_pi_ended_by_itself_at_the_limit_is_a_result(self, stub):
+        # A tool may end the run: Pi settles without having been aborted.
+        r = self._cut_off(stub, {**SETTLED, "aborted": False})
+        assert r.files_changed == ["a.py"]
+
+    def test_provider_error_does_not_use_up_the_turn(self):
+        # Pi retries a failed model call itself, and an abort cancels the retry.
+        class CancelsOnAbort(StubTransport):
+            async def stream(self):
+                async for chunk in super().stream():
+                    if {"type": "abort"} in self.sent:
+                        return
+                    yield chunk
+
+        t = CancelsOnAbort(
+            [
+                _assistant_end(stop="error", error="529 overloaded"),
+                TURN_END,
+                {"type": "auto_retry_start", "attempt": 1, "maxAttempts": 3},
+                _assistant_end("the answer"),
+                TURN_END,
+                SETTLED,
+            ]
+        )
+        out = _run(pb.supervise(PiRpc(t), "p", max_turns=1, timeout_s=30))
+        assert pb.assistant_text(out.events) == "the answer"
+        assert out.turns == 1 and pb.final_error(out.events) is None
+
+    def test_streaming_updates_are_not_piled_up(self):
+        def update(n):
+            return {
+                "type": "message_update",
+                "message": {
+                    "role": "assistant",
+                    "timestamp": 1,
+                    "content": [{"type": "text", "text": "word " * n}],
+                },
+            }
+
+        def output(call, n):
+            return {
+                "type": "tool_execution_update",
+                "toolCallId": call,
+                "toolName": "bash",
+                "partialResult": {"content": [{"type": "text", "text": "x" * n}]},
+            }
+
+        t = StubTransport(
+            [
+                *[output("c1", n) for n in range(50)],
+                *[output("c2", n) for n in range(50)],
+                *[update(n) for n in range(1, 101)],
+            ],
+            chunk=4096,
+        )
+        out = _run(pb.supervise(PiRpc(t), "p", max_turns=5, timeout_s=30))
+        assert [e.tool_id for e in out.events] == ["c1", "c2", None]
+        # The latest text is still there for a run that is cut off here.
+        assert pb.assistant_text(out.events) == ("word " * 100).strip()
 
     def test_timeout_raises_with_partial(self, stub):
         stub["script"] += [_assistant_end("so far"), TURN_END]
