@@ -1749,6 +1749,123 @@ class TestReadRoots:
         assert param.default is None
 
 
+class TestBashCheck:
+    """``bash_check`` installs a PreToolUse hook on Bash that denies a command
+    the check returns a reason for."""
+
+    def _run_with(self, **kwargs):
+        mock_sdk = _make_mock_sdk()
+        with patch.dict(sys.modules, {"claude_agent_sdk": mock_sdk}):
+            _run(run_agent("hi", allowed_tools=["Read", "Bash"], **kwargs))
+        return mock_sdk
+
+    def _bash_hook(self, check):
+        mock_sdk = self._run_with(bash_check=check)
+        calls = [
+            c
+            for c in mock_sdk.HookMatcher.call_args_list
+            if c.kwargs["matcher"] == "Bash"
+        ]
+        assert len(calls) == 1
+        return calls[0].kwargs["hooks"][0]
+
+    @staticmethod
+    def _call(hook, command):
+        return _run(
+            hook(
+                {
+                    "hook_event_name": "PreToolUse",
+                    "tool_name": "Bash",
+                    "tool_input": {"command": command},
+                },
+                "t1",
+                None,
+            )
+        )
+
+    def test_no_hooks_without_bash_check(self):
+        mock_sdk = self._run_with()
+        assert "hooks" not in mock_sdk.ClaudeAgentOptions.call_args.kwargs
+        assert not mock_sdk.HookMatcher.called
+
+    def test_hook_installed_on_bash(self):
+        mock_sdk = self._run_with(bash_check=lambda command: None)
+        opts = mock_sdk.ClaudeAgentOptions.call_args.kwargs
+        assert list(opts["hooks"]) == ["PreToolUse"]
+        assert opts["hooks"]["PreToolUse"] == [mock_sdk.HookMatcher.return_value]
+        assert mock_sdk.HookMatcher.call_args.kwargs["matcher"] == "Bash"
+
+    def test_hook_denies_with_the_checks_reason(self):
+        seen = []
+
+        def check(command):
+            seen.append(command)
+            return "run only your own test files"
+
+        out = self._call(self._bash_hook(check), "pytest tests/")
+        assert seen == ["pytest tests/"]
+        spec = out["hookSpecificOutput"]
+        assert spec["hookEventName"] == "PreToolUse"
+        assert spec["permissionDecision"] == "deny"
+        assert spec["permissionDecisionReason"] == "run only your own test files"
+
+    def test_hook_allows_when_check_returns_none(self):
+        assert self._call(self._bash_hook(lambda command: None), "ls") == {}
+
+    def test_check_that_raises_allows_and_logs(self, caplog):
+        def check(command):
+            raise ValueError("boom")
+
+        hook = self._bash_hook(check)
+        with caplog.at_level(logging.WARNING, logger="multiplai_core.agent_runner"):
+            assert self._call(hook, "ls") == {}
+        assert "bash_check" in caplog.text
+        assert "boom" in caplog.text
+
+    def test_missing_command_is_passed_as_empty_string(self):
+        seen = []
+        hook = self._bash_hook(lambda command: seen.append(command))
+        _run(
+            hook(
+                {
+                    "hook_event_name": "PreToolUse",
+                    "tool_name": "Bash",
+                    "tool_input": {},
+                },
+                "t1",
+                None,
+            )
+        )
+        assert seen == [""]
+
+    def test_read_roots_and_bash_check_install_both(self, tmp_path):
+        mock_sdk = self._run_with(
+            read_roots=[tmp_path], cwd=tmp_path, bash_check=lambda c: None
+        )
+        matchers = [c.kwargs["matcher"] for c in mock_sdk.HookMatcher.call_args_list]
+        assert sorted(matchers) == ["Bash", "Read|Grep|Glob|LS|NotebookRead"]
+        opts = mock_sdk.ClaudeAgentOptions.call_args.kwargs
+        assert len(opts["hooks"]["PreToolUse"]) == 2
+
+    def test_old_sdk_without_hook_matcher_refuses(self):
+        """Fail closed at the start, like ``read_roots``."""
+        mock_sdk = _make_mock_sdk()
+        del mock_sdk.HookMatcher
+        with patch.dict(sys.modules, {"claude_agent_sdk": mock_sdk}):
+            with pytest.raises(AgentRunError, match="bash_check"):
+                _run(run_agent("hi", bash_check=lambda c: None))
+        assert not mock_sdk.query.called
+
+    def test_pi_backend_accepts_bash_check(self):
+        import inspect
+
+        from multiplai_core.pi.backend import run_pi_agent
+
+        param = inspect.signature(run_pi_agent).parameters["bash_check"]
+        assert param.kind is inspect.Parameter.KEYWORD_ONLY
+        assert param.default is None
+
+
 class TestLongSystemPromptAsFile:
     """A system prompt over ``_SYSTEM_PROMPT_FILE_MIN_BYTES`` reaches the CLI
     as a file.

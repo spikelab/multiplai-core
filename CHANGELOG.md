@@ -18,8 +18,65 @@ not backfilled; their contents are recoverable from `git log`.
 
 ## [Unreleased]
 
+### Changed
+
+- The `opus` and `sonnet` family names now expand to `claude-opus-5-6` and
+  `claude-sonnet-5-6` (were the 5.5 IDs). An ID you write out in full is used
+  as written.
+
 ### Added
 
+- Bundled list prices for `claude-opus-5-6` ($4/$20, cache read $0.20) and
+  `claude-sonnet-5-6` ($2/$10, cache read $0.10), from
+  <https://platform.claude.com/docs/en/about-claude/pricing.md>, read
+  2026-12-24. Before this, the offline table priced `claude-opus-5-6` at the
+  Claude Opus 5 rates, because it matched that entry by prefix.
+
+### Fixed
+
+- The bundled cache-read price of `claude-sonnet-5-5` is $0.10 per MTok, not
+  the $0.20 the default multiplier gave.
+
+## [0.31.2] – 2026-12-17
+
+### Added
+
+- `Question.context_digest` identifies the question, options and inline evidence for replay. New decisions carry it through checkpoints and decisions.md; older entries read with an empty value. `Question.digest` still identifies related questions for past lookup.
+
+### Fixed
+
+- An open-answer comparison can join equivalent answers but no longer split exact matches, including matches with the recommendation.
+
+## [0.31.1] – 2026-12-17
+
+### Fixed
+
+- **`reserve_id` could hand two processes the same D<n>.** The number was written to `<decisions.md>.lock` after the lock was released, so a second process sharing the decisions.md (two children of one epic) could read the emptied file and reserve the same number; the global log then kept only one of the two decisions. The number is now flushed and fsynced before the lock is released.
+- **A resumed decision could be written twice.** `append_entry` skipped an entry only when it repeated the file's last header, so a run resumed after another run wrote D2 appended its D1 again; a decision entry (one with a D<n>) is now skipped when any header of the file says the same. Other lines keep the last-header rule. In the global log, a decision or correction line already in an earlier month's file is no longer written again into the new month's file (a run resumed after the month changed).
+- **Past decisions could show the models the recommendation.** With `PAST=on`, `similar` left out only a model-made decision of the same change and the same question. An earlier stop's answer that became a later question's recommendation (pm-spec's interview answer, decided again at its questions) could be shown as an earlier decision. `similar` now also leaves out a model-made decision of the same change whose answer is the question's recommendation, case and spaces aside.
+
+## [0.31.0] – 2026-12-17
+
+### Added
+
+- **The decision process, for any number of models** (`multiplai_core.decisions`). `decide(question, settings=, call=, path=)` asks every configured model the same `Question` and returns an `Asked` under a D<n> reserved in the change's decisions.md. A `Question` is `closed` (options listed, the recommended one not marked) or `open` (no options; each model writes its answer). The models never see the recommendation or its reason. `quorum` then takes the answer of a group holding more than half of the N models and at least two of them; else the recommendation when any model's answer matches it; else it stops for a person. With one model, its answer is taken only when it matches the recommendation. Open answers are grouped by exact text after folding case and whitespace, and otherwise by one no-tools call on `match_model` (`render_match_prompt`, `MATCH_SCHEMA`). You pass `call(model, prompt, schema) -> CallResult`, which asks one model through your own SDK wrapper, so the spend stays in your ledger; core still makes no model call itself. A failed answer is asked once more.
+- **Scope rule, in the module docstring:** the module decides what to build, how and why (requirements, design, scope, findings, questions), never an operational action (merge, push, delete a branch, release, raise a budget, restart a process). `decide` refuses a question whose options carry an `action`.
+- **One settings source for every tool:** `load_settings(repo_config)` reads multiplai.conf's `[decisions]` section (`MODE`, `MODELS` comma-separated, `MATCH_MODEL`, `MAX_ROUNDS`, `MEMORY`, `MEMORY_FILES`, `PAST`, `PAST_SCOPE`, `PAST_KEEP_DAYS`), and the same keys in the repo's `specs/config.yaml` `decisions:` mapping override it one key at a time. The default models are `DEFAULT_DECISION_MODELS = ("opus", "pi:gpt-6.3-astra@openai-codex")`. A `pi:` model when the `pi` command is not on PATH, or any bad key, gives mode `ask` with an error naming the key. `check_decision_models` checks one or more distinct specs.
+- **`write_decision`** writes a decision as one decisions.md entry and one line of the global log, each once. `undecided` records a decision a person takes (mode `ask`), and `taken_answer` gives the taken answer's text.
+- **The global decision log** (`multiplai_core.decision_log`): `<data_dir>/decisions/<YYYY-MM>.jsonl`, one line per decision and one per later correction by a person (`append_correction`, `how` = `undo`, `answer` or `accept`). Each line is written once. When a month file is first written, files older than `PAST_KEEP_DAYS` (365) are deleted. The data dir's `*` `.gitignore` is made sure of. `similar(question)` returns up to three earlier decisions with the most words in common with the question, from the same repository unless `PAST_SCOPE=all`. Decisions a person made or corrected count double. It skips a model-made answer to the same question in the same change.
+- **Memory in a decision's prompt** (`multiplai_core.decision_memory`), off unless `MEMORY=on`. Only files listed in `MEMORY_FILES` under `Paths.memory_dir` are read. Their `## ` sections are scored by words shared with the question, plus the file's catalog `intent_domains` and `keywords`. The best three are added, at most 6,000 characters together, with no model call.
+- **decisions.md entries** take new lines, written only when set: `kind`, `recommended by`, `recommended why`, `groups` (with the comparison's model, spend and reason), `memory`, `past`, and `text:` on an answer. Entries written by 0.30.0 read as before. `Asked` (with `to_record`/`from_record`, which reads records saved by 0.30.0) and `reserve_id` move here from pm-spec and buildme.
+
+### Deprecated
+
+- **The two-model API of 0.30.0:** `verdict`, `render_prompt`, `check_models` and `expensive_reasons` still work and now raise a `DeprecationWarning`. `PROMPT`, `ANSWER_SCHEMA`, `parse_answer`, `DEFAULT_MODELS` (`("opus", "fable")`, unchanged) and `LEAVES_REPO` stay for them. They will be removed in a later release. To move, build a `Question`, call `decide` with `load_settings(...)` and your `call`, and write with `write_decision`. Note that the old rule differs: it stopped when a model called an expensive option critical even if both agreed, and on a disagreement it took the recommended option even when neither model picked it.
+
+## [0.30.0] – 2026-12-10
+
+### Added
+
+- **`multiplai_core.decisions`**, a new module for a pipeline that asks two models to decide a stop instead of waiting for a person. It makes no model call. It holds the prompt each model gets (`render_prompt`, `PROMPT`) and the JSON it answers with (`ANSWER_SCHEMA`, read by `parse_answer`); the rule that takes an option or stops (`verdict`, returning `Verdict(outcome, taken, reason)`): both models agree and the option is not both critical and expensive to undo, take it; they disagree, take the recommended option only when no chosen option and not the recommended one is critical and expensive; a failed or malformed answer stops. Expensive comes from the caller's `Option.expensive` reasons, and an option whose action is `merge`, `force_push`, `delete_branch` or `release` (`LEAVES_REPO`) is always expensive. It also writes and reads the entries of a change's `decisions.md` (`render_entry`, `parse_entries`, `next_id`, `append_entry`, which fsyncs and writes nothing when the last header line is the same), whose header lines match buildme's decision-line pattern. `decisions_path(repo, branch)` returns `<data_dir>/changes/<repo>/<branch>/decisions.md`. `check_models` accepts any two different model specs, `pi:<model>@<provider>` included; `DEFAULT_MODELS` is `("opus", "fable")`. Additive: nothing existing changes.
+- **`bash_check=` on `run_agent`** takes a function that is called with each `Bash` command before it runs. A returned string denies the call, and the agent sees that string as the reason; `None` or `""` lets the command run. It is installed as a `PreToolUse` hook on `Bash`, beside the `read_roots` hook when both are given. A check that raises lets the command run and logs a warning. Like `read_roots`, it refuses to start (`AgentRunError`) on an SDK without `HookMatcher`. The pi backend accepts it and does not enforce it. A backend registered with `register_agent_backend` receives `bash_check` like every other keyword, so one that lists its keywords instead of taking `**kwargs` must add it. Omitting it changes nothing.
 - **`prompt_cache_ttl=` on `AgentSDKClient.query` and `AnthropicAPIClient.query`** (`"5m"` or `"1h"`) sets the prompt-cache TTL for one call. On the SDK path it sets `CLAUDE_CODE_PROMPT_CACHE_TTL` for that call's CLI; on the API path it goes on the system prompt's cache breakpoint. Pass `"5m"` for one-shot calls whose cache nothing reads back: on a subscription the CLI writes the cache at 1h by default, which costs 2x input against 1.25x for 5m. Omitting it changes nothing. A client registered through `register_provider` does not take the keyword until it adds it.
 - `cacheable_system()` takes an optional `ttl`.
 
@@ -1261,7 +1318,11 @@ not backfilled; their contents are recoverable from `git log`.
   agent run appends a priced record to the ledger. Defaults to `""`, which
   records nothing — existing calls are unaffected.
 
-[Unreleased]: https://github.com/spikelab/multiplai-core/compare/v0.29.1...HEAD
+[Unreleased]: https://github.com/spikelab/multiplai-core/compare/v0.31.2...HEAD
+[0.31.2]: https://github.com/spikelab/multiplai-core/compare/v0.31.1...v0.31.2
+[0.31.1]: https://github.com/spikelab/multiplai-core/compare/v0.31.0...v0.31.1
+[0.31.0]: https://github.com/spikelab/multiplai-core/compare/v0.30.0...v0.31.0
+[0.30.0]: https://github.com/spikelab/multiplai-core/compare/v0.29.1...v0.30.0
 [0.29.1]: https://github.com/spikelab/multiplai-core/compare/v0.29.0...v0.29.1
 [0.29.0]: https://github.com/spikelab/multiplai-core/compare/v0.28.0...v0.29.0
 [0.28.0]: https://github.com/spikelab/multiplai-core/compare/v0.27.0...v0.28.0
