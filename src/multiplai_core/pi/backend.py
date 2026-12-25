@@ -38,6 +38,7 @@ How the arguments map onto Pi:
   ``prompt_file_fallback`` is accepted and ignored, as on the SDK path.
 - ``read_roots`` is accepted and ignored: Pi has no PreToolUse hook to deny a
   read with, so on this path the read tools are not limited to those folders.
+  ``bash_check`` is accepted and ignored for the same reason.
 - Usage is summed from the ``usage`` of every assistant ``message_end`` event
   (Pi reports input, cache reads and cache writes separately, the same
   convention as Anthropic). ``cost_usd`` is Pi's own ``cost.total``; when Pi
@@ -65,7 +66,7 @@ import logging
 import os
 import shutil
 import time
-from collections.abc import Sequence
+from collections.abc import Callable, Sequence
 from dataclasses import dataclass, field
 from datetime import UTC
 from pathlib import Path
@@ -608,6 +609,7 @@ async def run_pi_agent(
     label: str = "agent",
     component: str = "",
     read_roots: Sequence[str | Path] | None = None,
+    bash_check: Callable[[str], str | None] | None = None,
 ) -> AgentRunResult:
     """``run_agent`` for a ``pi:<model-id>@<provider>`` spec. See the module docstring."""
     del prompt_file_fallback  # no argv limit on this path (module docstring)
@@ -619,6 +621,12 @@ async def run_pi_agent(
             list(read_roots),
         )
     del read_roots  # not enforceable on this path (module docstring)
+    if bash_check is not None:
+        logger.warning(
+            "run_pi_agent [%s]: bash_check is not enforced on the pi backend",
+            label,
+        )
+    del bash_check  # not enforceable on this path (module docstring)
     spec = model or ""
     try:
         pi_model, pi_provider = parse_pi_spec(spec)
