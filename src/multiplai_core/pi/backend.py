@@ -31,14 +31,18 @@ How the arguments map onto Pi:
 - ``cwd`` → Pi's working directory. ``None`` uses the SDK path's default,
   ``$CLAUDE_CONFIG_DIR/hook-sessions``, so the run cannot edit the caller's
   project.
-- A run loads nothing from the working directory or the user's own Pi setup
-  that could steer it (:data:`ISOLATION_FLAGS`), like the SDK path's
-  ``setting_sources=[]``: no ``AGENTS.md``/``CLAUDE.md``, no project ``.pi/``
-  files, no skills, prompt templates or MCP servers, and no extensions except
-  the ones named here: pi-web-access when web tools are asked for
+- A run loads no instructions from the working directory and leaves out the
+  user's own additions to Pi (:data:`ISOLATION_FLAGS`), as the SDK path does
+  with ``setting_sources=[]``: no ``AGENTS.md``/``CLAUDE.md``, no project
+  ``.pi/`` files, no skills, prompt templates or MCP servers, and no extensions
+  except the ones named here: pi-web-access when web tools are asked for
   (:func:`web_access_extension`), Pi's built-in ``llama.cpp`` provider when the
   spec names it, and the gating extension below. A provider that only one of
-  the user's own extensions registers is therefore not available.
+  the user's own extensions registers is therefore not available. Two limits:
+  when web tools are asked for and pi-web-access is not in Pi's npm directory,
+  all of the user's extensions load, because one of them must be it; and a
+  ``SYSTEM.md`` or ``APPEND_SYSTEM.md`` in Pi's agent directory still applies,
+  because Pi has no flag that leaves it out and keeps the default prompt.
 - ``max_turns`` → Pi has no such flag, so this side counts turns and sends
   ``abort``. A run cut off with tool results the model has not seen raises
   :class:`~multiplai_core.agent_runner.AgentRunError` with the reason "Reached
@@ -250,6 +254,8 @@ def build_argv(
         argv.append("--no-extensions")
         if gate_ext or web_ext:
             argv += ["--extension", gate_ext or web_ext]
+    else:
+        argv.append("--no-mcp")  # -t does not remove an MCP server's tools
     return argv
 
 
@@ -282,13 +288,21 @@ class PiRunOutcome:
 _STREAMING = frozenset({"message_update", "tool_execution_update"})
 
 
-def _supersedes(event: Event, last: Event) -> bool:
-    """Whether *event* is the next streaming update of what *last* reported on."""
-    return (
-        event.raw_type in _STREAMING
-        and event.raw_type == last.raw_type
-        and event.tool_id == last.tool_id
-    )
+def _keep(events: list[Event], event: Event, latest: dict[tuple, int]) -> None:
+    """Append *event*, or put it in the place of the update it supersedes.
+
+    *latest* maps each message or tool call being streamed to the index of its
+    update. Tool calls can run in parallel, so their updates alternate.
+    """
+    if event.raw_type in _STREAMING:
+        key = (event.raw_type, event.tool_id)
+        if key in latest:
+            events[latest[key]] = event
+            return
+        latest[key] = len(events)
+    elif event.raw_type == "message_end":
+        latest.clear()  # the next updates are another message's
+    events.append(event)
 
 
 def _assistant_end(event: Event) -> dict | None:
@@ -345,9 +359,8 @@ async def _drive(rpc: Any, prompt: str, out: PiRunOutcome, max_turns: int) -> No
     lifecycle"), so it ends the run as settled, with no turns.
 
     A turn whose message ended in a provider error is not counted: Pi retries
-    it or settles by itself, and an ``abort`` would cancel the retry. Of a row
-    of streaming updates for one message or tool call only the last is kept:
-    Pi sends one per streamed token or so, and nothing reads the others.
+    it or settles by itself, and an ``abort`` would cancel the retry. Of the
+    streaming updates for one message or tool call only the last is kept: Pi sends one per streamed token or so, and nothing reads the others.
     """
     try:
         await rpc.prompt(prompt)
@@ -357,6 +370,7 @@ async def _drive(rpc: Any, prompt: str, out: PiRunOutcome, max_turns: int) -> No
     stream = rpc.events()
     deadline: float | None = None
     message: dict = {}  # the last finished assistant message
+    latest: dict[tuple, int] = {}
     loop = asyncio.get_running_loop()
     while True:
         try:
@@ -369,10 +383,7 @@ async def _drive(rpc: Any, prompt: str, out: PiRunOutcome, max_turns: int) -> No
                 event = await asyncio.wait_for(anext(stream), timeout=remaining)
         except (TimeoutError, StopAsyncIteration):
             return
-        if out.events and _supersedes(event, out.events[-1]):
-            out.events[-1] = event
-        else:
-            out.events.append(event)
+        _keep(out.events, event, latest)
         message = _assistant_end(event) or message
         if event.kind is Kind.TURN_END and message.get("stopReason") != "error":
             out.turns += 1
