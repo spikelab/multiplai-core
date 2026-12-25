@@ -23,6 +23,10 @@ not backfilled; their contents are recoverable from `git log`.
 - The `opus` and `sonnet` family names now expand to `claude-opus-5-6` and
   `claude-sonnet-5-6` (were the 5.5 IDs). An ID you write out in full is used
   as written.
+- `anthropic` 2.x is now allowed (`>=0.122.0,<3.0`, was `<2.0`). With 2.x, the
+  API-key client asks for API version `2026-10-21` and sends the key as
+  `Authorization: Bearer` instead of `X-Api-Key`. Nothing to change unless you
+  put a proxy that reads `X-Api-Key` in front of the API.
 
 ### Added
 
