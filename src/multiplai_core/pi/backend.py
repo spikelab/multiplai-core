@@ -29,8 +29,25 @@ How the arguments map onto Pi:
   default applies. ``thinking={"type": "disabled"}`` with no effort →
   ``--thinking off``.
 - ``cwd`` → Pi's working directory. ``None`` uses the SDK path's default,
-  ``$CLAUDE_CONFIG_DIR/hook-sessions``, so the run cannot edit or pick up
-  context files from the caller's project.
+  ``$CLAUDE_CONFIG_DIR/hook-sessions``, so the run cannot edit the caller's
+  project.
+- A run loads no instructions from the working directory and leaves out the
+  user's own additions to Pi (:data:`ISOLATION_FLAGS`), as the SDK path does
+  with ``setting_sources=[]``: no ``AGENTS.md``/``CLAUDE.md``, no project
+  ``.pi/`` files, no ``SYSTEM.md``, skills, prompt templates or MCP servers,
+  and no extensions except the ones named here: pi-web-access when web tools
+  are asked for (:func:`web_access_extension`), Pi's built-in ``llama.cpp``
+  provider when the spec names it, and the gating extension below. A provider
+  that only one of the user's own extensions registers is therefore not
+  available. One limit: when web tools are asked for and pi-web-access is not
+  in Pi's npm directory, all of the user's extensions load, because one of them
+  must be it.
+- ``max_turns`` → Pi has no such flag, so this side counts turns and sends
+  ``abort``. A run cut off with tool results the model has not seen raises
+  :class:`~multiplai_core.agent_runner.AgentRunError` with the reason "Reached
+  maximum number of turns (N)", the Claude Code text, and is not retried; one
+  that gave its answer on the last allowed turn returns normally. A turn that
+  ended in a provider error does not count, so Pi's own retry can run.
 - ``files_changed`` → the paths of write/edit tool calls, as the agent passed
   them; bash writes are not reported. Both match the SDK path.
 - ``system_prompt`` is put ahead of the prompt in the one message Pi receives.
@@ -66,7 +83,7 @@ import logging
 import os
 import shutil
 import time
-from collections.abc import Callable, Sequence
+from collections.abc import Callable, Mapping, Sequence
 from dataclasses import dataclass, field
 from datetime import UTC
 from pathlib import Path
@@ -102,13 +119,35 @@ TOOL_MAP = {
     "Glob": "find",
     "Grep": "grep",
     # The pi-web-access extension's tools (npm:pi-web-access). They exist only
-    # while that extension loads, so not under MULTIPLAI_PI_GATE_EXT, which
-    # runs Pi with --no-extensions. Its search provider is set in
-    # web-search.json, not here.
+    # while that extension loads: run_pi_agent loads it when one of them is
+    # asked for, except under MULTIPLAI_PI_GATE_EXT. Its search provider is set
+    # in web-search.json, not here.
     "WebSearch": "web_search",
     "WebFetch": "fetch_content",
 }
 _CLAUDE_NAME = {pi: claude for claude, pi in TOOL_MAP.items()}
+_WEB_TOOLS = frozenset({"web_search", "fetch_content"})
+WEB_ACCESS_PACKAGE = "pi-web-access"
+
+# Keep the working directory's and the user's own instructions out of the run.
+# --no-extensions is separate (build_argv), because the web tools are an
+# extension's.
+ISOLATION_FLAGS = (
+    "--no-context-files",
+    "--no-skills",
+    "--no-prompt-templates",
+    "--no-approve",  # .pi/ in the working directory, even a saved-as-trusted one
+    # An empty value keeps Pi's default prompt and skips the user's SYSTEM.md
+    # and APPEND_SYSTEM.md (pi 1.2.0 and 1.11.0).
+    "--system-prompt",
+    "",
+    "--append-system-prompt",
+    "",
+)
+
+# Pi's own provider for a llama.cpp server is a built-in extension, which
+# --no-extensions turns off too.
+_LLAMA_PROVIDER = "llama.cpp"
 
 # Effort names map 1:1 onto pi --thinking levels (pi additionally has
 # off/minimal below low).
@@ -165,6 +204,17 @@ def pi_tools(
     return tools
 
 
+def web_access_extension(env: Mapping[str, str]) -> str | None:
+    """Where ``pi install npm:pi-web-access`` put the package, or ``None``.
+
+    That is ``npm/node_modules`` in Pi's agent directory
+    (``PI_CODING_AGENT_DIR``, default ``~/.pi/agent``).
+    """
+    agent_dir = env.get("PI_CODING_AGENT_DIR", "").strip() or "~/.pi/agent"
+    path = Path(agent_dir).expanduser() / "npm" / "node_modules" / WEB_ACCESS_PACKAGE
+    return str(path) if path.is_dir() else None
+
+
 def build_argv(
     pi_bin: str,
     model: str,
@@ -174,8 +224,14 @@ def build_argv(
     effort: str | None,
     thinking: dict | None = None,
     gate_ext: str | None = None,
+    web_ext: str | None = None,
 ) -> list[str]:
-    """The ``pi --mode rpc`` command line for one run."""
+    """The ``pi --mode rpc`` command line for one run.
+
+    *web_ext* is the pi-web-access package to load. Web tools without it (and
+    without *gate_ext*) leave Pi's extension discovery on, the only other way
+    they can exist.
+    """
     argv = [
         pi_bin,
         "--mode",
@@ -196,8 +252,15 @@ def build_argv(
             )
     elif isinstance(thinking, dict) and thinking.get("type") == "disabled":
         argv += ["--thinking", "off"]
-    if gate_ext:
-        argv += ["--no-extensions", "--extension", gate_ext]
+    argv += ISOLATION_FLAGS
+    if gate_ext or web_ext or not _WEB_TOOLS.intersection(tools):
+        if provider == _LLAMA_PROVIDER:
+            argv += ["--extension", f"builtin:{_LLAMA_PROVIDER}"]
+        argv.append("--no-extensions")
+        if gate_ext or web_ext:
+            argv += ["--extension", gate_ext or web_ext]
+    else:
+        argv.append("--no-mcp")  # -t does not remove an MCP server's tools
     return argv
 
 
@@ -218,10 +281,54 @@ class PiRunOutcome:
     run ended because it was aborted. ``None`` when Pi sent no flag."""
     aborted_reason: str = ""
     """``"max_turns"`` or ``"timeout"`` when this side ended the run."""
+    unfinished: bool = False
+    """The ``max_turns`` cut came while the model still had tool results to
+    read, so the run did not get to its answer."""
     pipe_error: str = ""
     """Writing to Pi failed (it exited, so its stdin is closed); empty otherwise."""
     rejected: str = ""
     """Pi's error text when it answered ``prompt`` with ``success: false``."""
+
+
+_STREAMING = frozenset({"message_update", "tool_execution_update"})
+
+
+def _keep(events: list[Event], event: Event, latest: dict[tuple, int]) -> None:
+    """Append *event*, or put it in the place of the update it supersedes.
+
+    *latest* maps each message or tool call being streamed to the index of its
+    update. Tool calls can run in parallel, so their updates alternate.
+    """
+    if event.raw_type in _STREAMING:
+        key = (event.raw_type, event.tool_id)
+        if key in latest:
+            events[latest[key]] = event
+            return
+        latest[key] = len(events)
+    elif event.raw_type == "message_end":
+        latest.clear()  # the next updates are another message's
+    events.append(event)
+
+
+def _assistant_end(event: Event) -> dict | None:
+    """The finished assistant message *event* carries, if it is a ``message_end``."""
+    message = event.raw.get("message")
+    if (
+        event.raw_type == "message_end"
+        and isinstance(message, dict)
+        and message.get("role") == "assistant"
+    ):
+        return message
+    return None
+
+
+def _has_tool_calls(message: dict) -> bool:
+    """Whether Pi goes on after *message*, to show the model its tool results."""
+    content = message.get("content")
+    return message.get("stopReason") == "toolUse" or (
+        isinstance(content, list)
+        and any(isinstance(c, dict) and c.get("type") == "toolCall" for c in content)
+    )
 
 
 async def _send_abort(rpc: Any, out: PiRunOutcome) -> None:
@@ -255,6 +362,10 @@ async def _drive(rpc: Any, prompt: str, out: PiRunOutcome, max_turns: int) -> No
     ``data.disposition == "handled"`` means an extension consumed the prompt:
     no run starts and no ``agent_settled`` follows (pi 1.2.0 docs/rpc.md, "Run
     lifecycle"), so it ends the run as settled, with no turns.
+
+    A turn whose message ended in a provider error is not counted: Pi retries
+    it or settles by itself, and an ``abort`` would cancel the retry. Of the
+    streaming updates for one message or tool call only the last is kept: Pi sends one per streamed token or so, and nothing reads the others.
     """
     try:
         await rpc.prompt(prompt)
@@ -263,6 +374,8 @@ async def _drive(rpc: Any, prompt: str, out: PiRunOutcome, max_turns: int) -> No
         return
     stream = rpc.events()
     deadline: float | None = None
+    message: dict = {}  # the last finished assistant message
+    latest: dict[tuple, int] = {}
     loop = asyncio.get_running_loop()
     while True:
         try:
@@ -275,8 +388,9 @@ async def _drive(rpc: Any, prompt: str, out: PiRunOutcome, max_turns: int) -> No
                 event = await asyncio.wait_for(anext(stream), timeout=remaining)
         except (TimeoutError, StopAsyncIteration):
             return
-        out.events.append(event)
-        if event.kind is Kind.TURN_END:
+        _keep(out.events, event, latest)
+        message = _assistant_end(event) or message
+        if event.kind is Kind.TURN_END and message.get("stopReason") != "error":
             out.turns += 1
         if event.kind is Kind.AGENT_SETTLED:
             out.settled = True
@@ -294,6 +408,7 @@ async def _drive(rpc: Any, prompt: str, out: PiRunOutcome, max_turns: int) -> No
                 return
         if deadline is None and max_turns and out.turns >= max_turns:
             out.aborted_reason = "max_turns"
+            out.unfinished = _has_tool_calls(message)
             await _send_abort(rpc, out)
             deadline = loop.time() + ABORT_GRACE_S
 
@@ -323,13 +438,7 @@ async def supervise(
 
 def _assistant_messages(events: list[Event]) -> list[dict]:
     """The final rendition of every assistant message (its ``message_end``)."""
-    return [
-        ev.raw["message"]
-        for ev in events
-        if ev.raw_type == "message_end"
-        and isinstance(ev.raw.get("message"), dict)
-        and ev.raw["message"].get("role") == "assistant"
-    ]
+    return [m for ev in events if (m := _assistant_end(ev)) is not None]
 
 
 def assistant_text(events: list[Event]) -> str:
@@ -337,10 +446,15 @@ def assistant_text(events: list[Event]) -> str:
 
     Pi repeats the same message id across message_start/update/end with
     growing content, so per id the last rendition wins; ids join in first-seen
-    order.
+    order. The text of a message that ended in a provider error is dropped once
+    Pi's retry has produced something in its place, and kept when nothing has.
     """
     by_id: dict[str, str] = {}
+    current: set[str] = set()  # ids of the message being streamed
+    failed: set[str] = set()  # ids of a message that ended in an error
     for ev in events:
+        if ev.kind is not Kind.MESSAGE:  # turn_end repeats the message
+            continue
         msg = ev.raw.get("message")
         if not (isinstance(msg, dict) and msg.get("role") == "assistant"):
             continue
@@ -352,12 +466,25 @@ def assistant_text(events: list[Event]) -> str:
             for c in content
             if isinstance(c, dict) and c.get("type") == "text" and c.get("text")
         )
-        if not text:
-            continue
-        key = str(
-            ev.raw.get("id") or msg.get("responseId") or msg.get("timestamp") or ev.seq
-        )
-        by_id[key] = text
+        ended = ev.raw_type == "message_end"
+        errored = ended and msg.get("stopReason") == "error"
+        if text or (ended and not errored):
+            for key in failed:
+                by_id.pop(key, None)
+            failed = set()
+        if text:
+            key = str(
+                ev.raw.get("id")
+                or msg.get("responseId")
+                or msg.get("timestamp")
+                or ev.seq
+            )
+            by_id[key] = text
+            current.add(key)
+        if ended:
+            if errored:
+                failed |= current
+            current = set()
     return "\n".join(by_id.values()).strip()
 
 
@@ -638,6 +765,8 @@ async def run_pi_agent(
     workdir = str(Path(cwd).resolve()) if cwd else str(_hook_session_dir())
     run_env = {**os.environ, **(env or {}), "_HOOK_CHILD_SESSION": "1"}
     gate_ext = os.environ.get(GATE_EXT_ENV, "").strip() or None
+    tools = pi_tools(allowed_tools, disallowed_tools)
+    web_ext = None
     if gate_ext:
         if not Path(gate_ext).is_file():
             raise AgentRunError(
@@ -645,14 +774,24 @@ async def run_pi_agent(
                 reason="pi gating extension not found",
             )
         run_env.setdefault("PIHARNESS_WORKSPACE", workdir)
+    elif _WEB_TOOLS.intersection(tools):
+        web_ext = web_access_extension(run_env)
+        if web_ext is None:
+            logger.warning(
+                "pi run [%s]: %s is not in Pi's npm directory; loading all of "
+                "the user's Pi extensions to find the web tools",
+                label,
+                WEB_ACCESS_PACKAGE,
+            )
     argv = build_argv(
         os.environ.get(PI_BIN_ENV, "").strip() or "pi",
         pi_model,
         pi_provider,
-        tools=pi_tools(allowed_tools, disallowed_tools),
+        tools=tools,
         effort=effort,
         thinking=thinking,
         gate_ext=gate_ext,
+        web_ext=web_ext,
     )
     message = f"{system_prompt.strip()}\n\n---\n\n{prompt}" if system_prompt else prompt
 
@@ -720,6 +859,16 @@ async def run_pi_agent(
                 stderr_tail=stderr_tail,
                 partial=result,
             )
+        elif outcome.unfinished and outcome.settled_aborted is not False:
+            # settled_aborted False: Pi ended the run by itself before the abort.
+            last = AgentRunError(
+                f"pi run [{label}] failed: Reached maximum number of turns ({max_turns})",
+                reason=f"failed: Reached maximum number of turns ({max_turns})",
+                attempts=attempt + 1,
+                stderr_tail=stderr_tail,
+                partial=result,
+            )
+            break  # another attempt would stop at the same limit
         elif error is not None:
             last = AgentRunError(
                 f"pi run [{label}] failed: {error[:500]}",
@@ -763,7 +912,7 @@ async def run_pi_agent(
         "FAIL pi run [%s] %s after %d attempt(s) elapsed=%.1fs",
         label,
         last.reason,
-        max_attempts,
+        last.attempts,
         time.monotonic() - started,
     )
     raise last
