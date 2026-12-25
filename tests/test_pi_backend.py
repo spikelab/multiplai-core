@@ -293,6 +293,7 @@ class TestIsolation:
         # A git or global install: turning discovery off would take the tools away.
         argv = self._argv(stub, allowed_tools=["WebFetch"])
         assert self.CUT < set(argv) and "--no-extensions" not in argv
+        assert "--no-mcp" in argv  # Pi keeps MCP tools whatever -t lists
         assert "pi-web-access" in caplog.text
 
     def test_llama_cpp_provider_still_loads(self, stub, agent_dir):
@@ -767,16 +768,24 @@ class TestRun:
 
         t = StubTransport(
             [
-                *[output("c1", n) for n in range(50)],
-                *[output("c2", n) for n in range(50)],
+                # Two commands running in parallel: their updates alternate.
+                *[output(c, n) for n in range(50) for c in ("c1", "c2")],
+                *[update(n) for n in range(1, 101)],
+                _assistant_end("first"),
                 *[update(n) for n in range(1, 101)],
             ],
             chunk=4096,
         )
         out = _run(pb.supervise(PiRpc(t), "p", max_turns=5, timeout_s=30))
-        assert [e.tool_id for e in out.events] == ["c1", "c2", None]
+        assert [(e.raw_type, e.tool_id) for e in out.events] == [
+            ("tool_execution_update", "c1"),
+            ("tool_execution_update", "c2"),
+            ("message_update", None),
+            ("message_end", None),
+            ("message_update", None),
+        ]
         # The latest text is still there for a run that is cut off here.
-        assert pb.assistant_text(out.events) == ("word " * 100).strip()
+        assert pb.assistant_text(out.events[4:]) == ("word " * 100).strip()
 
     def test_timeout_raises_with_partial(self, stub):
         stub["script"] += [_assistant_end("so far"), TURN_END]

@@ -46,8 +46,10 @@ not backfilled; their contents are recoverable from `git log`.
   used to load into every run; the Claude path never loaded their equivalents.
   `WebSearch` and `WebFetch` still work: core loads the `pi-web-access` package
   from Pi's own npm directory when they are asked for, and leaves Pi's extension
-  discovery on for that run when the package is installed another way. Pi's
-  `llama.cpp` provider still works too. **What to change:** a provider that only
+  discovery on for that run when the package is installed another way (which
+  then needs Pi 1.0.4 or later, for `--no-mcp`). Pi's
+  `llama.cpp` provider still works too, and a `SYSTEM.md` or `APPEND_SYSTEM.md`
+  in Pi's own directory still applies. **What to change:** a provider that only
   one of your own Pi extensions registers is no longer found; put it in Pi's
   `models.json`.
 - **A `pi:` run that stops at `max_turns` with work still pending raises
