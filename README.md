@@ -251,9 +251,12 @@ One backend ships: `pi`, for `pi:<model-id>@<provider>` (for example
 `pi:deepseek/deepseek-v4-flash@fireworks`). It drives `pi --mode rpc` (binary
 `pi` on `PATH`, or `MULTIPLAI_PI_BIN`), maps `allowed_tools` onto Pi's `-t`
 allow-list, maps `effort` onto `--thinking`, enforces `max_turns` and
-`timeout_s`, and sums usage and cost from Pi's own events. It loads the first
-time a `pi:` spec runs, so importing `agent_runner` never imports it. Installing
-and configuring Pi is not covered here; a missing binary is an error, never a
+`timeout_s`, and sums usage and cost from Pi's own events. A run loads no
+instructions from its working directory and none of the user's own Pi skills or
+extensions, except the `pi-web-access` package when web tools are asked for; the
+module docstring has the details. The backend is imported the first time a
+`pi:` spec runs, so importing `agent_runner` never imports it. Installing and
+configuring Pi is not covered here; a missing binary is an error, never a
 silent fall back to Claude.
 
 ## Prompt caching

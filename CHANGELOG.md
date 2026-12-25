@@ -40,6 +40,27 @@ not backfilled; their contents are recoverable from `git log`.
 
 - The bundled cache-read price of `claude-sonnet-5-5` is $0.10 per MTok, not
   the $0.20 the default multiplier gave.
+- **A `pi:` run no longer loads instructions from the folder it works in, or
+  your own Pi setup.** `AGENTS.md` and `CLAUDE.md` of a repository, its `.pi/`
+  files, and your personal skills, prompt templates, MCP servers and extensions
+  used to load into every run; the Claude path never loaded their equivalents.
+  `WebSearch` and `WebFetch` still work: core loads the `pi-web-access` package
+  from Pi's own npm directory when they are asked for, and leaves Pi's extension
+  discovery on for that run when the package is installed another way. Pi's
+  `llama.cpp` provider still works too. **What to change:** a provider that only
+  one of your own Pi extensions registers is no longer found; put it in Pi's
+  `models.json`.
+- **A `pi:` run that stops at `max_turns` with work still pending raises
+  `AgentRunError`** with the reason `Reached maximum number of turns (N)`, as the
+  Claude path does, instead of returning half-finished work as a result. The
+  text, files and usage so far are on `.partial`, and it is not retried. A run
+  that gave its answer on its last allowed turn still returns normally.
+- A brief provider error no longer ends a `pi:` run at its turn limit: a turn
+  that failed is not counted, so Pi's own retry can finish.
+- When Pi retries an answer that broke off halfway, the broken half is no longer
+  in front of the real answer in `AgentRunResult.text`.
+- A `pi:` run keeps only the latest streaming update of each message and tool
+  call, so its memory no longer grows with every token streamed.
 
 ## [0.31.2] – 2026-12-17
 
