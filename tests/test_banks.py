@@ -360,7 +360,6 @@ class TestOwnedBank:
         assert "'Own' is not one of" in caplog.text
 
 
-
 class TestPersonalRelocation:
     """Requirement: ``name: personal`` may move the corpus, not redefine it.
 
