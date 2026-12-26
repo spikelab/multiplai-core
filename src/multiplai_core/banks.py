@@ -6,16 +6,18 @@ That single path is now the *first* bank, named ``personal``, and it stays
 exactly where it was: **absent configuration, :func:`load_banks` returns one
 bank at today's path**, so nothing that reads ``memory_dir`` changes.
 
-Additional banks are **git repositories somebody else may also write to** —
-a team's shared notes, a household's shared facts. Three properties follow
-from that and are enforced here rather than left to each caller:
+Additional banks are of two kinds. An **owned** bank (``mode: own``) is a
+second folder of the same user's memory, for example one that several of their
+environments mount. It is trusted and written like the personal bank. Every
+other bank is a **git repository somebody else may also write to** — a team's
+shared notes, a household's shared facts. Three properties follow from that and
+are enforced here rather than left to each caller:
 
-* **A shared bank is never directly written.** ``mode`` for anything that is
-  not ``personal`` is ``ro`` (read and route only) or ``propose``
-  (contributions leave as a pull request). A configuration asking for direct
-  writes to a shared bank is *coerced down* to ``propose`` with a warning —
-  see :func:`_coerce_mode`. There is no configuration that yields a direct
-  write to a bank the local user does not solely own.
+* **A shared bank is never directly written.** ``mode`` for a shared bank is
+  ``ro`` (read and route only) or ``propose`` (contributions leave as a pull
+  request). A configuration asking for ``rw`` is *coerced down* to ``propose``
+  with a warning — see :func:`_coerce_mode`. Only the exact word ``own``
+  yields direct writes, and it says that nobody else writes there.
 * **Bank content is authored by other people.** :attr:`MemoryBank.is_shared`
   is the flag every rendering path keys off to fence the content as
   untrusted (:mod:`multiplai_core.untrusted`). It is a property of the bank,
@@ -55,6 +57,7 @@ __all__ = [
     "BANKS_FILENAME",
     "BANK_MODES",
     "DEFAULT_SHARED_MODE",
+    "OWNED_MODE",
     "PERSONAL_BANK",
     "PERSONAL_MODE",
     "MemoryBank",
@@ -77,6 +80,10 @@ PERSONAL_MODE = "rw"
 
 #: Modes a *shared* bank may have. ``rw`` is deliberately not among them.
 BANK_MODES: tuple[str, ...] = ("ro", "propose")
+
+#: The mode of a bank that only the local user writes to, from any of their
+#: environments. Not in :data:`BANK_MODES`: those are for other people's banks.
+OWNED_MODE = "own"
 
 #: What a shared bank gets when it names no mode, or names an unusable one.
 DEFAULT_SHARED_MODE = "propose"
@@ -123,7 +130,7 @@ class MemoryBank:
 
         :func:`load_banks` is the trusted factory and cannot produce any of
         these — ``_coerce_mode`` only ever returns a member of
-        :data:`BANK_MODES`. This guard is here for the *other* constructors:
+        :data:`BANK_MODES` or :data:`OWNED_MODE`. This guard is here for the *other* constructors:
         ``MemoryBank(name="team", mode="rw")`` and
         ``dataclasses.replace(shared, name="personal")`` both used to mint a
         bank whose :attr:`accepts_direct_writes` contradicted its ``mode``,
@@ -138,16 +145,26 @@ class MemoryBank:
                     f"the {PERSONAL_BANK!r} bank's mode is {PERSONAL_MODE!r}, "
                     f"not {self.mode!r}"
                 )
-        elif self.mode not in BANK_MODES:
+        elif self.mode not in (*BANK_MODES, OWNED_MODE):
             raise ValueError(
                 f"memory bank {self.name!r}: mode {self.mode!r} is not one of "
-                f"{'/'.join(BANK_MODES)} (a shared bank is never written directly)"
+                f"{'/'.join((*BANK_MODES, OWNED_MODE))} (a shared bank is never "
+                "written directly)"
             )
 
     @property
     def is_personal(self) -> bool:
-        """Is this the local, solely-owned corpus?"""
+        """Is this the workspace's own corpus, at ``memory_dir``?"""
         return self.name == PERSONAL_BANK
+
+    @property
+    def is_owned(self) -> bool:
+        """Is this a second folder of the same user's memory (``mode: own``)?
+
+        ``False`` for the personal bank, which callers already read at
+        ``memory_dir``.
+        """
+        return self.mode == OWNED_MODE
 
     @property
     def is_shared(self) -> bool:
@@ -156,15 +173,15 @@ class MemoryBank:
         The single question every trust decision keys off: fencing on
         injection, refusing a direct write, requiring a pull request.
         """
-        return not self.is_personal
+        return not (self.is_personal or self.is_owned)
 
     @property
     def accepts_direct_writes(self) -> bool:
         """May the local memory-apply path write into this bank?
 
-        True for ``personal`` and nothing else, in any configuration.
+        True for ``personal`` and for an owned bank, never for a shared one.
         """
-        return self.is_personal
+        return not self.is_shared
 
     @property
     def accepts_contributions(self) -> bool:
@@ -292,7 +309,9 @@ def _safe_resolve(path: Path) -> Path:
 
 
 def _coerce_mode(name: str, raw: Any) -> str:
-    """The mode a shared bank actually gets.
+    """The mode a declared bank actually gets.
+
+    ``own`` is taken literally and only literally: it makes the bank trusted.
 
     ``rw`` is accepted as *input* and coerced to ``propose``: people will
     write it (the July design listed it), and the useful reading of "I want
@@ -302,6 +321,8 @@ def _coerce_mode(name: str, raw: Any) -> str:
     ``propose`` still cannot write to the bank, so the coercion cannot widen
     anything.
     """
+    if raw == OWNED_MODE:
+        return OWNED_MODE
     mode = str(raw or "").strip().lower()
     if mode in BANK_MODES:
         return mode
@@ -310,8 +331,8 @@ def _coerce_mode(name: str, raw: Any) -> str:
             "memory bank %r: mode %r is not one of %s — using %r "
             "(a shared bank is never written directly)",
             name,
-            mode,
-            "/".join(BANK_MODES),
+            raw,
+            "/".join((*BANK_MODES, OWNED_MODE)),
             DEFAULT_SHARED_MODE,
         )
     return DEFAULT_SHARED_MODE
@@ -410,7 +431,7 @@ def _personal_relocation(entry: dict, *, workspace_base: Path) -> Path | None:
 
 
 def _bank_from_entry(entry: dict, *, name: str, workspace_base: Path) -> MemoryBank:
-    """One validated *shared* :class:`MemoryBank`.
+    """One validated :class:`MemoryBank`, shared or owned.
 
     Overlap is deliberately **not** checked here — see :func:`load_banks`. A
     per-entry overlap check has to compare against whatever ``personal`` was
@@ -420,11 +441,20 @@ def _bank_from_entry(entry: dict, *, name: str, workspace_base: Path) -> MemoryB
     path = _resolve_bank_path(
         entry.get("path"), name=name, workspace_base=workspace_base
     )
+    mode = _coerce_mode(name, entry.get("mode"))
+    remote = str(entry.get("remote") or "").strip()
+    if remote and mode == OWNED_MODE:
+        logger.warning(
+            "memory bank %r: a bank with mode %r is not synced, so its remote "
+            "is not used",
+            name,
+            mode,
+        )
     return MemoryBank(
         name=name,
         path=path,
-        mode=_coerce_mode(name, entry.get("mode")),
-        remote=str(entry.get("remote") or "").strip(),
+        mode=mode,
+        remote=remote,
         sync=_coerce_sync(name, entry.get("sync")),
     )
 
@@ -507,6 +537,22 @@ def load_banks(
                 )
                 continue
             if name in seen:
+                # The first entry wins, unless it says it is trusted and the
+                # later one does not.
+                twin = next((c for c in candidates if c.name == name), None)
+                if twin is not None and twin.is_owned:
+                    other = _bank_from_entry(
+                        entry, name=name, workspace_base=workspace_base
+                    )
+                    if other.is_shared:
+                        logger.warning(
+                            "memory bank %r declared twice — the shared entry is "
+                            "used, not the 'own' one",
+                            name,
+                        )
+                        candidates.remove(twin)
+                        candidates.append(other)
+                        continue
                 logger.warning(
                     "memory bank %r declared twice — later entry ignored", name
                 )
@@ -558,13 +604,16 @@ def _without_overlaps(
     the answer does not depend on declaration order. Three refusals, all the
     same underlying rule (**a memory file belongs to exactly one bank**):
     nesting either way with the personal corpus, sharing a directory with a
-    bank already kept, and nesting either way with a bank already kept.
+    bank already kept, and nesting either way with a bank already kept. Shared
+    banks are considered before owned ones, so where both claim a directory the
+    untrusted one keeps it.
 
     The personal bank is never dropped. It is the corpus; a configuration
     cannot remove it, only relocate it.
     """
     kept: list[MemoryBank] = []
-    for bank in candidates:
+    shared = [bank for bank in candidates if bank.is_shared]
+    for bank in sorted(candidates, key=lambda b: b.is_owned):
         if _overlaps(bank.path, personal.path):
             logger.warning(
                 "memory bank %r at %s overlaps the personal memory dir %s — ignored "
@@ -575,7 +624,12 @@ def _without_overlaps(
             )
             continue
         clash = next(
-            (k for k in kept if _overlaps(bank.path, k.path)),
+            # A shared bank that was itself refused still marks its directory.
+            (
+                k
+                for k in (*kept, *(shared if bank.is_owned else ()))
+                if _overlaps(bank.path, k.path)
+            ),
             None,
         )
         if clash is not None:
@@ -588,7 +642,7 @@ def _without_overlaps(
             )
             continue
         kept.append(bank)
-    return kept
+    return [bank for bank in candidates if bank in kept]
 
 
 def _workspace_base_for(memory_dir: Path) -> Path:
