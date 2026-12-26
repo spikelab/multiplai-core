@@ -331,7 +331,7 @@ def _coerce_mode(name: str, raw: Any) -> str:
             "memory bank %r: mode %r is not one of %s — using %r "
             "(a shared bank is never written directly)",
             name,
-            mode,
+            raw,
             "/".join((*BANK_MODES, OWNED_MODE)),
             DEFAULT_SHARED_MODE,
         )
@@ -537,18 +537,25 @@ def load_banks(
                 )
                 continue
             if name in seen:
+                # The first entry wins, unless it says it is trusted and the
+                # later one does not.
+                twin = next((c for c in candidates if c.name == name), None)
+                if twin is not None and twin.is_owned:
+                    other = _bank_from_entry(
+                        entry, name=name, workspace_base=workspace_base
+                    )
+                    if other.is_shared:
+                        logger.warning(
+                            "memory bank %r declared twice — the shared entry is "
+                            "used, not the 'own' one",
+                            name,
+                        )
+                        candidates.remove(twin)
+                        candidates.append(other)
+                        continue
                 logger.warning(
                     "memory bank %r declared twice — later entry ignored", name
                 )
-                # Unless the first said it is trusted and the later one does not.
-                twin = next((c for c in candidates if c.name == name), None)
-                if twin is None or not twin.is_owned:
-                    continue
-                other = _bank_from_entry(
-                    entry, name=name, workspace_base=workspace_base
-                )
-                if other.is_shared:
-                    candidates[candidates.index(twin)] = other
                 continue
             seen.add(name)
             if name == PERSONAL_BANK:

@@ -344,6 +344,22 @@ class TestOwnedBank:
         )
         assert [b.name for b in banks] == ["personal"]
 
+    def test_the_messages_say_what_happened(self, tmp_path, caplog):
+        banks = self._load(
+            tmp_path,
+            "memory_banks:\n"
+            "  - {name: team, path: banks/private, mode: own}\n"
+            "  - {name: archive, path: banks/shared, mode: ro}\n"
+            "  - {name: team, path: banks/shared, mode: propose}\n"
+            "  - {name: other, mode: Own}\n",
+        )
+        # Of two shared banks at one path the first declared still wins.
+        assert [b.name for b in banks] == ["personal", "archive", "other"]
+        assert "the shared entry is used" in caplog.text
+        assert "later entry ignored" not in caplog.text
+        assert "'Own' is not one of" in caplog.text
+
+
 
 class TestPersonalRelocation:
     """Requirement: ``name: personal`` may move the corpus, not redefine it.
