@@ -24,7 +24,8 @@ not backfilled; their contents are recoverable from `git log`.
   user's memory, which several environments can mount. `MemoryBank.is_owned` is
   true, `is_shared` is false and `accepts_direct_writes` is true. **Check any code
   that treats "not shared" as "the personal bank";** `is_personal` is the test for
-  that. Existing configurations behave as before.
+  that. Its `remote` is not used. Existing configurations behave as before, except
+  one that already said `own`, which was read as `propose`.
 
 ### Changed
 

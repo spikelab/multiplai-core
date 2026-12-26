@@ -130,7 +130,7 @@ class MemoryBank:
 
         :func:`load_banks` is the trusted factory and cannot produce any of
         these — ``_coerce_mode`` only ever returns a member of
-        :data:`BANK_MODES`. This guard is here for the *other* constructors:
+        :data:`BANK_MODES` or :data:`OWNED_MODE`. This guard is here for the *other* constructors:
         ``MemoryBank(name="team", mode="rw")`` and
         ``dataclasses.replace(shared, name="personal")`` both used to mint a
         bank whose :attr:`accepts_direct_writes` contradicted its ``mode``,
@@ -321,8 +321,10 @@ def _coerce_mode(name: str, raw: Any) -> str:
     ``propose`` still cannot write to the bank, so the coercion cannot widen
     anything.
     """
+    if raw == OWNED_MODE:
+        return OWNED_MODE
     mode = str(raw or "").strip().lower()
-    if mode in (*BANK_MODES, OWNED_MODE):
+    if mode in BANK_MODES:
         return mode
     if mode:
         logger.warning(
@@ -439,11 +441,20 @@ def _bank_from_entry(entry: dict, *, name: str, workspace_base: Path) -> MemoryB
     path = _resolve_bank_path(
         entry.get("path"), name=name, workspace_base=workspace_base
     )
+    mode = _coerce_mode(name, entry.get("mode"))
+    remote = str(entry.get("remote") or "").strip()
+    if remote and mode == OWNED_MODE:
+        logger.warning(
+            "memory bank %r: a bank with mode %r is not synced, so its remote "
+            "is not used",
+            name,
+            mode,
+        )
     return MemoryBank(
         name=name,
         path=path,
-        mode=_coerce_mode(name, entry.get("mode")),
-        remote=str(entry.get("remote") or "").strip(),
+        mode=mode,
+        remote=remote,
         sync=_coerce_sync(name, entry.get("sync")),
     )
 
@@ -529,6 +540,15 @@ def load_banks(
                 logger.warning(
                     "memory bank %r declared twice — later entry ignored", name
                 )
+                # Unless the first said it is trusted and the later one does not.
+                twin = next((c for c in candidates if c.name == name), None)
+                if twin is None or not twin.is_owned:
+                    continue
+                other = _bank_from_entry(
+                    entry, name=name, workspace_base=workspace_base
+                )
+                if other.is_shared:
+                    candidates[candidates.index(twin)] = other
                 continue
             seen.add(name)
             if name == PERSONAL_BANK:
@@ -585,6 +605,7 @@ def _without_overlaps(
     cannot remove it, only relocate it.
     """
     kept: list[MemoryBank] = []
+    shared = [bank for bank in candidates if bank.is_shared]
     for bank in sorted(candidates, key=lambda b: b.is_owned):
         if _overlaps(bank.path, personal.path):
             logger.warning(
@@ -596,7 +617,12 @@ def _without_overlaps(
             )
             continue
         clash = next(
-            (k for k in kept if _overlaps(bank.path, k.path)),
+            # A shared bank that was itself refused still marks its directory.
+            (
+                k
+                for k in (*kept, *(shared if bank.is_owned else ()))
+                if _overlaps(bank.path, k.path)
+            ),
             None,
         )
         if clash is not None:

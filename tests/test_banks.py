@@ -293,7 +293,9 @@ class TestOwnedBank:
         assert common.ref("dev.md") == "common/dev.md"
         assert personal.is_personal and not personal.is_owned
 
-    @pytest.mark.parametrize("mode", ["rw", "owned", "mine", "", "propose"])
+    @pytest.mark.parametrize(
+        "mode", ["rw", "owned", "mine", "", "propose", "Own", " own "]
+    )
     def test_no_other_word_makes_a_bank_trusted(self, tmp_path, mode):
         _, bank = self._load(
             tmp_path, f"memory_banks:\n  - name: team\n    mode: '{mode}'\n"
@@ -308,6 +310,32 @@ class TestOwnedBank:
         )
         banks = self._load(tmp_path, "memory_banks:\n" + entries)
         assert [b.name for b in banks] == ["personal", "ro-bank"]
+
+    @pytest.mark.parametrize("order", [("own", "ro"), ("ro", "own")])
+    def test_a_name_declared_both_ways_is_shared(self, tmp_path, order):
+        entries = "".join(
+            f"  - name: team\n    path: banks/{mode}\n    mode: {mode}\n"
+            for mode in order
+        )
+        _, bank = self._load(tmp_path, "memory_banks:\n" + entries)
+        assert bank.is_shared and bank.path.name == "ro"
+
+    def test_a_refused_shared_bank_still_marks_its_directory(self, tmp_path):
+        banks = self._load(
+            tmp_path,
+            "memory_banks:\n"
+            "  - {name: a, path: banks/team/sub, mode: ro}\n"
+            "  - {name: b, path: banks/team, mode: ro}\n"
+            "  - {name: c, path: banks/team/other, mode: own}\n",
+        )
+        assert [b.name for b in banks] == ["personal", "a"]
+
+    def test_a_remote_that_is_not_used_is_reported(self, tmp_path, caplog):
+        self._load(
+            tmp_path,
+            "memory_banks:\n  - {name: common, mode: own, remote: 'https://x/y'}\n",
+        )
+        assert "not synced" in caplog.text
 
     def test_it_may_not_overlap_the_personal_memory(self, tmp_path):
         banks = self._load(
