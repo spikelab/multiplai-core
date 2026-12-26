@@ -18,6 +18,14 @@ not backfilled; their contents are recoverable from `git log`.
 
 ## [Unreleased]
 
+### Added
+
+- A memory bank can be declared with `mode: own`: a second folder of the same
+  user's memory, which several environments can mount. `MemoryBank.is_owned` is
+  true, `is_shared` is false and `accepts_direct_writes` is true. **Check any code
+  that treats "not shared" as "the personal bank";** `is_personal` is the test for
+  that. Existing configurations behave as before.
+
 ### Changed
 
 - The `opus` and `sonnet` family names now expand to `claude-opus-5-6` and

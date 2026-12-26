@@ -274,6 +274,49 @@ memory_banks:
 # ---------------------------------------------------------------------------
 
 
+class TestOwnedBank:
+    """``mode: own`` is the same user's memory in a second folder."""
+
+    def _load(self, tmp_path, body):
+        mem = tmp_path / ".multiplai" / "memory"
+        mem.mkdir(parents=True)
+        return load_banks(memory_dir=mem, config_path=_write_banks(tmp_path, body))
+
+    def test_it_is_trusted_and_written_directly(self, tmp_path):
+        personal, common = self._load(
+            tmp_path, "memory_banks:\n  - name: common\n    mode: own\n"
+        )
+        assert common.path == tmp_path / ".multiplai" / "banks" / "common"
+        assert common.is_owned and common.accepts_direct_writes
+        assert not (common.is_shared or common.is_personal)
+        assert not (common.accepts_contributions or common.syncs_at_session_start)
+        assert common.ref("dev.md") == "common/dev.md"
+        assert personal.is_personal and not personal.is_owned
+
+    @pytest.mark.parametrize("mode", ["rw", "owned", "mine", "", "propose"])
+    def test_no_other_word_makes_a_bank_trusted(self, tmp_path, mode):
+        _, bank = self._load(
+            tmp_path, f"memory_banks:\n  - name: team\n    mode: '{mode}'\n"
+        )
+        assert bank.is_shared and not bank.accepts_direct_writes
+
+    @pytest.mark.parametrize("order", [("own", "ro"), ("ro", "own")])
+    def test_a_shared_bank_keeps_a_directory_both_claim(self, tmp_path, order):
+        entries = "".join(
+            f"  - name: {mode}-bank\n    path: banks/same\n    mode: {mode}\n"
+            for mode in order
+        )
+        banks = self._load(tmp_path, "memory_banks:\n" + entries)
+        assert [b.name for b in banks] == ["personal", "ro-bank"]
+
+    def test_it_may_not_overlap_the_personal_memory(self, tmp_path):
+        banks = self._load(
+            tmp_path,
+            "memory_banks:\n  - name: common\n    path: memory/sub\n    mode: own\n",
+        )
+        assert [b.name for b in banks] == ["personal"]
+
+
 class TestPersonalRelocation:
     """Requirement: ``name: personal`` may move the corpus, not redefine it.
 
