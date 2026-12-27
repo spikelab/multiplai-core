@@ -47,6 +47,9 @@ not backfilled; their contents are recoverable from `git log`.
 
 ### Fixed
 
+- `SECURITY.md` and three comments now say what the code does: plugins get the commit
+  in the marketplace's `uv.lock`, the CLI's error stream is also written to the debug
+  log, and with `past` on earlier decisions are shown to the deciding models.
 - The bundled cache-read price of `claude-sonnet-5-5` is $0.10 per MTok, not
   the $0.20 the default multiplier gave.
 - **A `pi:` run no longer loads instructions from the folder it works in, or

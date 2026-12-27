@@ -28,7 +28,7 @@ the harness loses events under load -- exactly when the interesting runs happen.
 
 ## Interjection
 
-`steer` injects operator text into a running turn (plan §2.3). Every steer must
+`steer` injects operator text into a running turn. Every steer must
 be recorded on the trial: a steered trial is excluded from headline scores, and
 that exclusion is only possible if the interjection was captured. The supervisor
 owns that bookkeeping; this module only guarantees delivery.
@@ -225,7 +225,7 @@ class PiRpc:
         await self._command("prompt", {"message": text})
 
     async def steer(self, text: str) -> None:
-        """Inject operator text into the running turn (plan §2.3)."""
+        """Inject operator text into the running turn."""
         await self._command("steer", {"message": text})
 
     async def follow_up(self, text: str) -> None:
