@@ -56,6 +56,8 @@ How the arguments map onto Pi:
 - ``read_roots`` is accepted and ignored: Pi has no PreToolUse hook to deny a
   read with, so on this path the read tools are not limited to those folders.
   ``bash_check`` is accepted and ignored for the same reason.
+- ``restart=False`` → one Pi process, whatever ``max_attempts`` says. Pi's own
+  retry of a failed model call goes on in the same conversation, so it stays on.
 - Usage is summed from the ``usage`` of every assistant ``message_end`` event
   (Pi reports input, cache reads and cache writes separately, the same
   convention as Anthropic). ``cost_usd`` is Pi's own ``cost.total``; when Pi
@@ -737,6 +739,7 @@ async def run_pi_agent(
     component: str = "",
     read_roots: Sequence[str | Path] | None = None,
     bash_check: Callable[[str], str | None] | None = None,
+    restart: bool = True,
 ) -> AgentRunResult:
     """``run_agent`` for a ``pi:<model-id>@<provider>`` spec. See the module docstring."""
     del prompt_file_fallback  # no argv limit on this path (module docstring)
@@ -754,6 +757,8 @@ async def run_pi_agent(
             label,
         )
     del bash_check  # not enforceable on this path (module docstring)
+    if not restart:
+        max_attempts = 1
     spec = model or ""
     try:
         pi_model, pi_provider = parse_pi_spec(spec)

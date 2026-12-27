@@ -1003,6 +1003,44 @@ class TestCostLedger:
         assert recs[0]["model"] == SPEC and recs[0]["component"] == "buildme"
         assert recs[0]["cost_usd"] == 0.25 and "cost_unreported" not in recs[0]
 
+    def test_restart_false_starts_pi_once_and_keeps_the_work(self, stub, monkeypatch):
+        recs = []
+        monkeypatch.setattr("multiplai_core.costing.append_records", recs.extend)
+        # Pi exits after a tool call: no agent_settled.
+        stub["script"] += [
+            _assistant_end("looking", usage=_usage(10, 2, cost=0.25), stop="toolUse"),
+            *_tool("bash", {"command": "pytest"}),
+        ]
+        with pytest.raises(AgentRunError) as exc:
+            _run(run_agent("p", model=SPEC, component="c", max_turns=5, restart=False))
+        assert stub["opens"] == exc.value.attempts == 1
+        assert exc.value.partial.text == "looking"
+        assert [c.name for c in exc.value.partial.tool_calls] == ["Bash"]
+        assert exc.value.partial.usage.cost_usd == 0.25
+        assert [r["cost_usd"] for r in recs] == [0.25]
+        # Neither is known for Pi: it keeps no session, and its errors are not classified.
+        assert (exc.value.session_id, exc.value.network_error) == ("", False)
+
+    def test_restart_false_wins_over_max_attempts_in_a_direct_call(self, stub):
+        with pytest.raises(AgentRunError):
+            _run(pb.run_pi_agent("p", model=SPEC, max_attempts=3, restart=False))
+        assert stub["opens"] == 1
+
+    def test_cancelling_a_restart_false_run_closes_pi(self, stub):
+        stub["hang"] = True
+
+        async def cancel():
+            task = asyncio.ensure_future(run_agent("p", model=SPEC, restart=False))
+            while "transport" not in stub or not stub["transport"].sent:
+                await asyncio.sleep(0)
+            task.cancel()
+            with pytest.raises(asyncio.CancelledError):
+                await task
+            assert stub["transport"].closed
+
+        _run(cancel())
+        assert stub["opens"] == 1
+
     def test_no_pi_cost_is_zero_and_says_so(self, stub, monkeypatch):
         recs = []
         monkeypatch.setattr("multiplai_core.costing.append_records", recs.extend)

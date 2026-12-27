@@ -52,7 +52,9 @@ An attempt whose error result says a connection error (``EAI_AGAIN``,
 ``max_attempts`` says, with a wait of 10 s that doubles up to 60 s, until 15
 minutes have passed since the run's first such failure. Those retries do not
 use up ``max_attempts``. Nothing is saved between calls: a run killed while it
-waits keeps nothing, and the next call gets the whole 15 minutes again.
+waits keeps nothing, and the next call gets the whole 15 minutes again. Every
+retry starts the agent again from its prompt, in the same ``cwd``;
+``restart=False`` turns that off (see :func:`run_agent`).
 
 Every run also logs an ``alive`` heartbeat at INFO while an attempt is in
 flight, every ``MULTIPLAI_AGENT_HEARTBEAT_S`` seconds (default 60; ``0`` or
@@ -95,7 +97,7 @@ from datetime import UTC
 from pathlib import Path
 from typing import IO, Any
 
-from .aio import hard_timeout
+from .aio import hard_timeout, swallow_task_result
 from .env import DEFAULT_PROVIDER, load_multiplai_conf, parse_model_spec
 
 logger = logging.getLogger(__name__)
@@ -463,6 +465,11 @@ class AgentRunError(RuntimeError):
     partial output instead of failing hard (buildme's agent_call).
     ``debug_log_path`` is the last attempt's full CLI debug log on disk
     (``""`` when the file was off or could not be written).
+    ``network_error`` is true when the last attempt ended in a connection error
+    or an HTTP 5xx, the failures ``run_agent`` retries by itself; it is always
+    false from the ``pi`` backend, which does not classify Pi's errors.
+    ``session_id`` is the last attempt's Claude Code session, ``""`` when the
+    CLI never reported one and on the ``pi`` backend.
     """
 
     def __init__(
@@ -474,12 +481,16 @@ class AgentRunError(RuntimeError):
         stderr_tail: str = "",
         partial: AgentRunResult | None = None,
         debug_log_path: str = "",
+        network_error: bool = False,
+        session_id: str = "",
     ) -> None:
         self.reason = reason or message
         self.attempts = attempts
         self.stderr_tail = stderr_tail
         self.partial = partial
         self.debug_log_path = debug_log_path
+        self.network_error = network_error
+        self.session_id = session_id
         parts = [message]
         if stderr_tail:
             parts.append("--- captured CLI stderr (errors) ---")
@@ -626,7 +637,9 @@ def register_agent_backend(provider: str, runner: AgentBackend) -> None:
     read the way dispatch read it: lower-cased, whitespace stripped
     (``PI: deepseek/deepseek-v4-flash@fireworks`` arrives as
     ``pi:deepseek/deepseek-v4-flash@fireworks``). It must return an
-    :class:`AgentRunResult`. Registering a provider again replaces its runner.
+    :class:`AgentRunResult`. ``restart`` is the one keyword passed only when the
+    caller set it (to ``False``): *runner* must then start its agent at most
+    once. Registering a provider again replaces its runner.
     The Anthropic provider cannot be replaced: it is the SDK path itself.
     """
     name = (provider or "").strip().lower()
@@ -974,6 +987,7 @@ async def run_agent(
     component: str = "",
     read_roots: Sequence[str | Path] | None = None,
     bash_check: Callable[[str], str | None] | None = None,
+    restart: bool = True,
 ) -> AgentRunResult:
     """Run one agent invocation via ``claude_agent_sdk.query()``.
 
@@ -1031,6 +1045,18 @@ async def run_agent(
             lets the call run and logs a warning. ``None`` (the default)
             installs no hook. Needs the SDK's ``HookMatcher``, like
             ``read_roots``; the pi backend accepts it and does not enforce it.
+        restart: ``False`` starts the agent at most once: a connection error or
+            HTTP 5xx is raised at once instead of retried in the same ``cwd``,
+            where the first try may have changed files. The error's
+            ``.partial`` holds what the agent did (text, turns, tool calls,
+            files changed, usage), ``.network_error`` says whether the run
+            would have been retried, and ``.session_id`` names its session. The
+            cost the CLI reported is already in the ledger, so a caller that
+            calls again adds only the new run's; a run cut off before the CLI
+            reported (a timeout, a crash) has zero usage. Cancelling the call
+            also stops the agent, within seconds. The requests the CLI (or Pi) retries inside
+            one session are not restarts and still happen. The default,
+            ``True``, retries as described in the module docstring.
 
         model: Model ID or ``provider:model`` spec. ``None`` and Anthropic
             specs (bare, ``anthropic:``, ``claude:``) run on the Claude Agent
@@ -1046,12 +1072,18 @@ async def run_agent(
         UnknownAgentBackendError: ``model`` names a provider with no backend.
         UsageLimitError: the CLI reported a hit usage limit. Raised on that
             attempt, never retried; see the class.
+        ValueError: ``restart=False`` with ``max_attempts`` above 1.
 
     With no ``model``, the run uses :func:`multiplai_core.session.default_model`
     (the configured default, else the Claude Code session's model); with no
     ``effort``, :func:`multiplai_core.session.default_effort`. When neither
     finds a value the option is omitted and the CLI uses its own default.
     """
+    if not restart and max_attempts > 1:
+        raise ValueError(
+            f"run_agent [{label}]: restart=False allows one attempt, "
+            f"got max_attempts={max_attempts}"
+        )
     if prompt_file_fallback:
         warnings.warn(
             "run_agent(prompt_file_fallback=...) has no effect: prompts are sent "
@@ -1089,6 +1121,10 @@ async def run_agent(
                 read_roots=read_roots,
                 bash_check=bash_check,
             )
+            # Only when set: a runner written before `restart` existed may not
+            # take it, and its other callers must keep working.
+            if not restart:
+                kwargs["restart"] = False
             return await runner(prompt, **kwargs)
         model = parsed
         model = await _guard_fable(model, label)
@@ -1192,6 +1228,8 @@ async def run_agent(
     last_tail = ""
     last_partial: AgentRunResult | None = None
     last_session_id = ""
+    last_seen_session = ""
+    network_error = False
     last_debug_path = ""
     any_attempt_failed = False
     timed_out = False
@@ -1287,6 +1325,7 @@ async def run_agent(
         turns = 0
         usage = AgentUsage()
         session_id = ""
+        started_session = ""  # from the CLI's first message, before any result
         attempt_start = loop.time()
 
         async def _consume() -> None:
@@ -1295,7 +1334,7 @@ async def run_agent(
             # `async for` does not deterministically close its generator
             # on cancellation — the CLI subprocess would linger until GC
             # while a retry spawns a second one.
-            nonlocal turns, usage, session_id, text_bytes
+            nonlocal turns, usage, session_id, started_session, text_bytes
             gen = _safe_query(sdk, prompt=prompt, options=options)
             # Two timing lines split a slow call in two: CLI startup
             # (spawn, auth, config) versus the model request itself. A
@@ -1310,6 +1349,7 @@ async def run_agent(
                             data = getattr(message, "data", None) or {}
                             if isinstance(data, dict):
                                 child = data.get("session_id") or ""
+                        started_session = child
                         logger.info(
                             "run_agent [%s] CLI ready after %.1fs child_session=%s",
                             label,
@@ -1391,8 +1431,9 @@ async def run_agent(
         retry = False
 
         attempt_ok = False
+        consuming = asyncio.ensure_future(_consume())
         try:
-            await hard_timeout(_consume(), timeout_s)
+            await hard_timeout(consuming, timeout_s)
             attempt_ok = True
             elapsed = loop.time() - run_start
             logger.info(
@@ -1418,6 +1459,13 @@ async def run_agent(
                 stderr_tail="",
                 model=model or "",
             )
+        except asyncio.CancelledError:
+            # hard_timeout leaves its task running when the caller is cancelled.
+            if not restart:
+                consuming.cancel()
+                consuming.add_done_callback(swallow_task_result)
+                _record_cost(component, label, model, usage, session_id)
+            raise
         except Exception as e:
             last_exc = e
             timed_out = isinstance(e, asyncio.TimeoutError)
@@ -1436,6 +1484,7 @@ async def run_agent(
                 model=model or "",
             )
             last_session_id = session_id
+            last_seen_session = session_id or started_session
             last_debug_path = str(debug_log.path) if debug_log else ""
             any_attempt_failed = True
             limit_hit = None if timed_out else _usage_limit_match(str(e))
@@ -1465,8 +1514,10 @@ async def run_agent(
                     stderr_tail=last_tail,
                     partial=last_partial,
                     debug_log_path=last_debug_path,
+                    session_id=last_seen_session,
                 ) from e
-            if not timed_out and _is_network_error(str(e)):
+            network_error = not timed_out and _is_network_error(str(e))
+            if network_error and restart:
                 now = loop.time()
                 if network_deadline is None:
                     network_deadline = now + _NETWORK_RETRY_WINDOW_S
@@ -1554,4 +1605,6 @@ async def run_agent(
         stderr_tail=last_tail,
         partial=last_partial,
         debug_log_path=last_debug_path,
+        network_error=network_error,
+        session_id=last_seen_session,
     ) from last_exc

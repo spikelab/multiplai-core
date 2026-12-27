@@ -22,7 +22,7 @@ own drifting copy:
 | `multiplai_core.aio` | `hard_timeout()` and async task helpers. |
 | `multiplai_core.log_utils` | `setup_logging(component)`, `log_event(...)` — ISO-8601 UTC, one file per component per day, kept 365 days unless `MULTIPLAI_LOG_RETENTION_DAYS` (environment, then `multiplai.conf`) says otherwise; `0` keeps them forever. `hook-errors.log` moves to `hook-errors-YYYY-MM-DD.log` each day and is never shortened. `hook_run(name, logger)` / `HookRun` — ENTRY/EXIT timing pair that makes a killed hook diagnosable. |
 | `multiplai_core.model_client` | `create_client()` — Agent SDK first, Anthropic API fallback — plus the [provider seam](#provider-seam) (`create_client_for`, `register_provider`). |
-| `multiplai_core.agent_runner` | `run_agent()` — the single SDK agent invocation path (isolation flags, hard timeout, stderr capture, big-prompt fallback, retry, usage/files-changed reporting). Connection errors and HTTP 5xx are retried with backoff for up to 15 minutes, whatever `max_attempts` says, and the [agent backend](#agent-backends) registry (`register_agent_backend`). A hit Claude usage limit raises `UsageLimitError` and is never retried; `is_usage_limit(exc)` recognises it through a wrapper. |
+| `multiplai_core.agent_runner` | `run_agent()` — the single SDK agent invocation path (isolation flags, hard timeout, stderr capture, big-prompt fallback, retry, usage/files-changed reporting). Connection errors and HTTP 5xx are retried with backoff for up to 15 minutes, whatever `max_attempts` says, unless `restart=False` (see [Starting an agent only once](#starting-an-agent-only-once)); and the [agent backend](#agent-backends) registry (`register_agent_backend`). A hit Claude usage limit raises `UsageLimitError` and is never retried; `is_usage_limit(exc)` recognises it through a wrapper. |
 | `multiplai_core.pi` | The `pi` agent backend: `run_agent(model="pi:<model-id>@<provider>")` through `pi --mode rpc`. Imported on first use only. |
 | `multiplai_core.structured` | `parse_answer()` / `reformat_prompt()` — validate an agent's answer against a pydantic schema, and build the no-tools re-ask that reformats one that did not parse. No call loop: the retry policy stays in each pipeline. |
 | `multiplai_core.budget` | `SpendLedger` — per-run token and cost ledger with a circuit breaker (`BudgetExceededError`), checkpointable spend, and ContextVar helpers (`start`/`get`/`record`/`check`) for one ledger per asyncio task. |
@@ -258,6 +258,31 @@ the module docstring names the one limit. The backend is imported the first time
 `pi:` spec runs, so importing `agent_runner` never imports it. Installing and
 configuring Pi is not covered here; a missing binary is an error, never a
 silent fall back to Claude.
+
+## Starting an agent only once
+
+After a connection error or an HTTP 5xx, `run_agent` starts the agent again from
+its prompt, in the same `cwd`. An agent that writes files or runs commands then
+sees what its first try left behind, and the first try's tool calls and cost are
+not in the result. With `restart=False` the agent is started at most once and
+the error carries what it did, so the caller can start again in a clean folder:
+
+```python
+try:
+    result = await run_agent(prompt, cwd=copy, allowed_tools=["Bash"], restart=False)
+except AgentRunError as e:
+    if not e.network_error:  # a connection error or HTTP 5xx
+        raise
+    e.partial  # text, turns, tool_calls, files_changed, usage (None if it never started)
+    e.session_id  # the Claude Code session, "" if unknown
+```
+
+With `component` set, the cost the CLI reported is already in the ledger when
+the error is raised. A run cut off before the CLI reported one (a timeout, a
+crash) has zero usage. The wait before the next try is the caller's.
+`max_attempts` above 1 is a `ValueError` with `restart=False`. The `pi` backend
+honours the option, but does not set `network_error` or `session_id`. Another
+registered backend gets `restart=False` as a keyword, only when the caller set it.
 
 ## Prompt caching
 
