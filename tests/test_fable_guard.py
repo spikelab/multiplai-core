@@ -464,7 +464,7 @@ class TestCache:
 
 
 # ---------------------------------------------------------------------------
-# Stop and resume rows S1-S9 (plan-fable-5-2-adaptive-2026-11-13.md). Each case
+# Stop and resume cases S1-S9. Each case
 # compares the state with a run that never stopped.
 # ---------------------------------------------------------------------------
 

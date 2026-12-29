@@ -19,8 +19,8 @@ A line already in the file (a decision with the same id, or a correction
 with the same `of`, `how` and `answer`) is not written again, so a resumed
 run writes each line once. When a month's file is first written, files older
 than `keep_days` are deleted. The log lives under the data dir, which holds a
-`.gitignore` of `*`, so it is never committed; nothing here sends it
-anywhere. `similar` reads at most the newest `MAX_FILES` files and
+`.gitignore` of `*`, so git ignores it. Nothing here sends it anywhere, but
+with `past` on, matching decisions are shown to every deciding model. `similar` reads at most the newest `MAX_FILES` files and
 `MAX_LINES` lines.
 """
 
