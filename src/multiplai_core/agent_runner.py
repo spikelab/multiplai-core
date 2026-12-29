@@ -108,7 +108,8 @@ logger = logging.getLogger(__name__)
 MAX_PROMPT_BYTES = 80_000
 
 # CLI stderr capture (debug-to-stderr is on, so raw volume is large). Kept in
-# memory only, never on disk; summarized into a compact tail only on failure:
+# memory for the error summary; the whole stream also goes to the debug log under
+# <logs_dir>/sdk/. Summarized into a compact tail only on failure:
 # the [ERROR] lines (which carry the real cause — rate limit, auth, crash), or
 # a few trailing raw lines if there were none.
 _STDERR_RING_LINES = 50  # trailing context kept for the fallback tail

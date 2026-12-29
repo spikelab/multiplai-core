@@ -1,25 +1,23 @@
 # Security
 
-This library is resolved **from GitHub onto users' machines**: every installed
-Multiplai plugin pins it by git tag in a PEP 723 script header
-(`multiplai-core @ git+https://github.com/spikelab/multiplai-core@vX.Y.Z`), and
-`uv` fetches and installs it the first time such a script runs. That makes this
+This library is resolved **from GitHub onto users' machines**: the plugin
+marketplace names it as a git dependency, its `uv.lock` fixes the exact commit,
+and `uv` fetches and installs it the first time a plugin's script runs. That makes this
 repository a dependency that lands on machines whose owners never chose it
 directly, and its integrity part of the plugins' contract with their users.
 
 What keeps a pin meaning what it meant is the README's
 [Availability guarantee](README.md#availability-guarantee): the repository
 stays public, release tags are immutable — never moved, deleted, or reused —
-and fixes ship as new tags. Nothing consumes `main`, and no pin floats, so a
-version an installed plugin resolved yesterday is the version it resolves
-tomorrow.
+and fixes ship as new tags. The marketplace follows `main`, but only when its lock
+file is updated on purpose, so an installed plugin version resolves the same
+commit tomorrow as it did yesterday.
 
 ## Reporting a vulnerability
 
 Email **security@spikelab.org**. Please include:
 
-- the version (the `vX.Y.Z` tag, or the pin in the consuming script's PEP 723
-  header);
+- the version (the `vX.Y.Z` tag, or the commit in the consuming `uv.lock`);
 - the module or file and, if you have it, the shortest reproduction;
 - what an attacker gets — a credential read, an unexpected network egress, a
   command executed on the user's behalf.
