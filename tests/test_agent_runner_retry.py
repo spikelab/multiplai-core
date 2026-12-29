@@ -10,7 +10,13 @@ import sys
 from unittest.mock import MagicMock, patch
 
 import pytest
-from _fakes import _FakeAssistantMessage, _FakeTextBlock, _make_mock_sdk
+from _fakes import (
+    _FakeAssistantMessage,
+    _FakeResultMessage,
+    _FakeTextBlock,
+    _FakeToolUseBlock,
+    _make_mock_sdk,
+)
 
 from multiplai_core import agent_runner
 from multiplai_core.agent_runner import (
@@ -339,3 +345,217 @@ class TestStopResume:
         assert rerun_sleeps == expected_sleeps
         assert rerun.value.attempts == uninterrupted.value.attempts
         assert rerun.value.reason == uninterrupted.value.reason
+
+
+class _System:
+    """Stands in for claude_agent_sdk's SystemMessage."""
+
+    def __init__(self, session_id):
+        self.data = {"session_id": session_id}
+
+
+def _dropped_sdk(messages=(), error=ECONNRESET, *, on_start=None, hang=False):
+    """An SDK whose every query yields *messages*, then raises *error* (or, with
+    *hang*, waits forever). ``on_start(options)`` is what the agent does first."""
+    mock = _make_mock_sdk()
+    mock.SystemMessage = _System
+    mock.waiting = mock.closed = False
+
+    async def _agen(prompt, options):
+        if on_start is not None:
+            on_start(options)
+        try:
+            for m in messages:
+                yield m
+            if hang:
+                mock.waiting = True
+                await asyncio.Event().wait()
+            raise _ResultError(error)
+        finally:
+            mock.closed = True
+
+    mock.query = MagicMock(side_effect=_agen)
+    return mock
+
+
+def _error_result(cost=0.25):
+    result = _FakeResultMessage(
+        {"input_tokens": 100, "output_tokens": 20}, cost, is_error=True
+    )
+    result.session_id = "sess-1"
+    return result
+
+
+def _ledger():
+    from multiplai_core.costing import iter_ledger
+
+    return list(iter_ledger())
+
+
+class TestNoRestart:
+    """``restart=False``: the agent is started once, and the error says what it did."""
+
+    @pytest.fixture(autouse=True)
+    def _tmp_workspace(self, tmp_workspace):
+        pass
+
+    def _fail(self, mock_sdk, monkeypatch, **kwargs):
+        clock, sleeps = {"t": 0.0}, []
+        with (
+            patch.dict(sys.modules, {"claude_agent_sdk": mock_sdk}),
+            pytest.raises(AgentRunError) as exc,
+        ):
+            _run_clocked(
+                lambda: run_agent("hi", restart=False, component="t", **kwargs),
+                clock,
+                sleeps,
+                monkeypatch,
+            )
+        assert sleeps == []
+        return exc.value
+
+    def test_a_drop_after_work_returns_what_the_agent_did(self, monkeypatch, tmp_path):
+        code = tmp_path / "a.py"
+        code.write_text("original")
+        edit = _FakeToolUseBlock("Edit", {"file_path": str(code)})
+        bash = _FakeToolUseBlock("Bash", {"command": "pytest"})
+        mock_sdk = _dropped_sdk(
+            [
+                _System("sess-1"),
+                _FakeAssistantMessage([_FakeTextBlock("looking"), edit]),
+                _FakeAssistantMessage([bash]),
+                _error_result(),
+            ],
+            on_start=lambda options: code.write_text(code.read_text() + "+1"),
+        )
+        error = self._fail(mock_sdk, monkeypatch, cwd=tmp_path)
+
+        assert mock_sdk.query.call_count == 1
+        assert code.read_text() == "original+1"  # one start, not two
+        assert type(error) is AgentRunError
+        assert error.network_error
+        assert error.attempts == 1
+        assert "ECONNRESET" in error.reason
+        assert error.session_id == "sess-1"
+        assert error.partial.text == "looking"
+        assert error.partial.turns == 2
+        assert [c.name for c in error.partial.tool_calls] == ["Edit", "Bash"]
+        assert error.partial.tool_calls[1].input == {"command": "pytest"}
+        assert error.partial.files_changed == [str(code)]
+        assert error.partial.usage.cost_usd == 0.25
+        assert error.partial.usage.input_tokens == 100
+        (record,) = _ledger()
+        assert record["cost_usd"] == 0.25
+
+    @pytest.mark.parametrize(
+        ("messages", "session_id"), [([], ""), ([_System("sess-1")], "sess-1")]
+    )
+    def test_a_drop_before_any_work(self, messages, session_id, monkeypatch):
+        mock_sdk = _dropped_sdk(messages, EAI_AGAIN)
+        error = self._fail(mock_sdk, monkeypatch)
+        assert mock_sdk.query.call_count == 1
+        assert error.network_error
+        assert error.session_id == session_id
+        assert (error.partial.text, error.partial.turns) == ("", 0)
+        assert error.partial.tool_calls == ()
+        assert error.partial.usage == agent_runner.AgentUsage()
+        assert _ledger() == []
+
+    def test_each_try_of_a_caller_that_starts_again_is_recorded_once(self, monkeypatch):
+        self._fail(_dropped_sdk([_error_result(0.25)]), monkeypatch)
+        self._fail(_dropped_sdk([_error_result(0.5)]), monkeypatch)
+        assert [r["cost_usd"] for r in _ledger()] == [0.25, 0.5]
+
+    @pytest.mark.parametrize(
+        ("text", "error_type"),
+        [
+            ("Command failed with exit code 1", AgentRunError),
+            (SESSION_LIMIT, UsageLimitError),
+        ],
+    )
+    def test_another_failure_is_not_a_network_error(
+        self, text, error_type, monkeypatch
+    ):
+        error = self._fail(_dropped_sdk([_error_result()], text), monkeypatch)
+        assert type(error) is error_type
+        assert not error.network_error
+        assert error.session_id == "sess-1"
+        assert len(_ledger()) == 1
+
+    def test_a_timeout_is_reported_with_the_session(self, monkeypatch):
+        mock_sdk = _dropped_sdk([_System("sess-1")], hang=True)
+        error = self._fail(mock_sdk, monkeypatch, timeout_s=0.5)
+        assert isinstance(error, AgentRunTimeout)
+        assert not error.network_error
+        assert error.session_id == "sess-1"
+
+    def test_a_good_run_is_unaffected(self):
+        mock_sdk = _make_mock_sdk()
+        with patch.dict(sys.modules, {"claude_agent_sdk": mock_sdk}):
+            result = asyncio.run(run_agent("hi", restart=False))
+        assert result.text == "default text"
+
+    @pytest.mark.parametrize("model", [None, "pi:m@p"])
+    def test_max_attempts_above_one_is_refused_before_anything_starts(self, model):
+        mock_sdk = _make_mock_sdk()
+        with (
+            patch.dict(sys.modules, {"claude_agent_sdk": mock_sdk}),
+            pytest.raises(ValueError, match="max_attempts"),
+        ):
+            asyncio.run(run_agent("hi", model=model, restart=False, max_attempts=2))
+        assert mock_sdk.query.call_count == 0
+
+    @pytest.mark.parametrize(
+        ("messages", "costs"), [([], []), ([_error_result()], [0.25])]
+    )
+    def test_cancelling_stops_the_agent_and_keeps_a_known_cost(self, messages, costs):
+        mock_sdk = _dropped_sdk([_System("sess-1"), *messages], hang=True)
+
+        async def _cancel():
+            task = asyncio.ensure_future(run_agent("hi", restart=False, component="t"))
+            async with asyncio.timeout(30):
+                while not mock_sdk.waiting:
+                    await asyncio.sleep(0)
+                task.cancel()
+                with pytest.raises(asyncio.CancelledError):
+                    await task
+                # Before the loop ends, which would stop the agent anyway.
+                while not mock_sdk.closed:
+                    await asyncio.sleep(0)
+
+        with patch.dict(sys.modules, {"claude_agent_sdk": mock_sdk}):
+            asyncio.run(_cancel())
+        assert mock_sdk.query.call_count == 1
+        assert [r["cost_usd"] for r in _ledger()] == costs
+
+
+def test_without_the_option_a_drop_after_work_restarts_as_before(
+    monkeypatch, tmp_path, tmp_workspace
+):
+    """Passes on the code before ``restart`` existed too: same second start in the
+    same folder, same wait, same error text, same single ledger record."""
+    code = tmp_path / "a.py"
+    code.write_text("original")
+    mock_sdk = _dropped_sdk(
+        [_FakeAssistantMessage([_FakeTextBlock("looking")]), _error_result()],
+        on_start=lambda options: code.write_text(code.read_text() + "+1"),
+    )
+    monkeypatch.setattr(agent_runner, "_NETWORK_RETRY_WINDOW_S", 15.0)
+    clock, sleeps = {"t": 0.0}, []
+    with (
+        patch.dict(sys.modules, {"claude_agent_sdk": mock_sdk}),
+        pytest.raises(AgentRunError) as exc,
+    ):
+        _run_clocked(
+            lambda: run_agent("hi", cwd=tmp_path, component="t"),
+            clock,
+            sleeps,
+            monkeypatch,
+        )
+    assert code.read_text() == "original+1+1+1"
+    assert sleeps == [10.0, pytest.approx(5.0, abs=1.0)]
+    assert exc.value.attempts == 3
+    assert str(exc.value) == (
+        f"run_agent [agent] failed: {ECONNRESET} after 3 attempt(s)"
+    )
+    assert len(_ledger()) == 1

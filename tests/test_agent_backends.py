@@ -101,13 +101,25 @@ class TestRegisteredBackend:
             )
         assert result.text == "from fake"
         assert not mock_sdk.query.called
-        expected = set(inspect.signature(run_agent).parameters) - {"prompt"}
+        # `restart` is passed only when False, so a runner written before it works.
+        expected = set(inspect.signature(run_agent).parameters) - {"prompt", "restart"}
         assert set(seen) - {"prompt"} == expected
         assert seen["prompt"] == "p"
         assert seen["model"] == "fake:m@x"
         assert seen["allowed_tools"] == ["Read"]
         assert seen["effort"] == "low"
         assert seen["component"] == "c"
+
+    def test_backend_is_told_when_it_must_not_restart(self):
+        seen = {}
+
+        async def fake(prompt, **kwargs):
+            seen.update(kwargs)
+            return _result("from fake")
+
+        register_agent_backend("fake", fake)
+        _run(run_agent("p", model="fake:m", restart=False))
+        assert seen["restart"] is False
 
     def test_backend_gets_the_spec_as_dispatch_read_it(self):
         seen = {}

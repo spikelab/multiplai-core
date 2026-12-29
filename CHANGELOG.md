@@ -26,6 +26,14 @@ not backfilled; their contents are recoverable from `git log`.
   that treats "not shared" as "the personal bank";** `is_personal` is the test for
   that. Its `remote` is not used. Existing configurations behave as before, except
   one that already said `own`, which was read as `propose`.
+- `run_agent(restart=False)` starts the agent at most once. By default a
+  connection error or HTTP 5xx still starts it again in the same folder for up
+  to 15 minutes; set this when a second try must not see files the first one
+  changed. The `AgentRunError` carries what the agent did in `.partial`. It
+  cannot be combined with `max_attempts` above 1. A backend you registered with
+  `register_agent_backend` gets `restart` only when a caller sets it.
+- `AgentRunError.network_error` (the run failed on a connection error or HTTP
+  5xx) and `AgentRunError.session_id`. The `pi` backend sets neither.
 
 ### Changed
 
