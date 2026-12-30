@@ -843,6 +843,36 @@ class TestWorkspaceDiscovery:
 
         assert Paths.resolve().memory_dir() == explicit / ".multiplai" / "memory"
 
+    @pytest.mark.parametrize("value", ["ws", ".", "./ws", "../ws"])
+    def test_a_relative_workspace_counts_as_not_set(
+        self, monkeypatch, tmp_path, reset_paths_cache, value
+    ):
+        """It would name a different folder for each cwd."""
+        discovered = tmp_path / "discovered"
+        (discovered / ".multiplai").mkdir(parents=True)
+        managed = tmp_path / "managed-data"
+        monkeypatch.chdir(tmp_path)
+        monkeypatch.setenv("WORKSPACE", value)
+        monkeypatch.setenv("CLAUDE_PLUGIN_DATA", str(managed))
+        from multiplai_core.paths import Paths
+
+        p = Paths.resolve()
+        assert p.memory_dir() == Path.home() / ".multiplai" / "memory"
+        assert p.data_dir() == managed
+
+        monkeypatch.setenv("CLAUDE_PROJECT_DIR", str(discovered))
+        assert Paths.resolve().memory_dir() == discovered / ".multiplai" / "memory"
+
+    def test_a_workspace_under_the_home_folder_can_start_with_a_tilde(
+        self, monkeypatch, reset_paths_cache
+    ):
+        monkeypatch.setenv("WORKSPACE", "~/ws")
+        from multiplai_core.paths import Paths
+
+        assert Paths.resolve().memory_dir() == (
+            (Path.home() / "ws").resolve() / ".multiplai/memory"
+        )
+
     def test_no_project_dir_means_no_discovery(
         self, monkeypatch, tmp_path, reset_paths_cache
     ):

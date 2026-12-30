@@ -116,7 +116,8 @@ def _configured_workspace_base() -> Path | None:
       1. The ``workspace_dir`` plugin option if set.
       2. ``WORKSPACE`` env var (set by the container launcher) — lets
          scripts invoked outside the plugin hook mechanism resolve
-         workspace paths correctly.
+         workspace paths correctly. A relative value counts as not set: it
+         would resolve against the cwd.
 
     Kept separate from :func:`_discovered_workspace_base` because the two rank
     differently against ``CLAUDE_PLUGIN_DATA``: somebody *said* where the
@@ -126,7 +127,7 @@ def _configured_workspace_base() -> Path | None:
     if env:
         return _abs(env) / ".multiplai"
     workspace = _env("WORKSPACE")
-    if workspace:
+    if workspace and Path(workspace).expanduser().is_absolute():
         return _abs(workspace) / ".multiplai"
     return None
 
