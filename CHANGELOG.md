@@ -18,6 +18,8 @@ not backfilled; their contents are recoverable from `git log`.
 
 ## [Unreleased]
 
+## [0.32.0] – 2026-12-30
+
 ### Added
 
 - A memory bank can be declared with `mode: own`: a second folder of the same
@@ -1369,7 +1371,8 @@ not backfilled; their contents are recoverable from `git log`.
   agent run appends a priced record to the ledger. Defaults to `""`, which
   records nothing — existing calls are unaffected.
 
-[Unreleased]: https://github.com/spikelab/multiplai-core/compare/v0.31.2...HEAD
+[Unreleased]: https://github.com/spikelab/multiplai-core/compare/v0.32.0...HEAD
+[0.32.0]: https://github.com/spikelab/multiplai-core/compare/v0.31.2...v0.32.0
 [0.31.2]: https://github.com/spikelab/multiplai-core/compare/v0.31.1...v0.31.2
 [0.31.1]: https://github.com/spikelab/multiplai-core/compare/v0.31.0...v0.31.1
 [0.31.0]: https://github.com/spikelab/multiplai-core/compare/v0.30.0...v0.31.0
