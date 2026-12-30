@@ -869,7 +869,9 @@ class TestWorkspaceDiscovery:
         monkeypatch.setenv("WORKSPACE", "~/ws")
         from multiplai_core.paths import Paths
 
-        assert Paths.resolve().memory_dir() == Path.home() / "ws/.multiplai/memory"
+        assert Paths.resolve().memory_dir() == (
+            (Path.home() / "ws").resolve() / ".multiplai/memory"
+        )
 
     def test_no_project_dir_means_no_discovery(
         self, monkeypatch, tmp_path, reset_paths_cache
