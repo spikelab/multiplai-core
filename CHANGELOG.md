@@ -55,6 +55,11 @@ not backfilled; their contents are recoverable from `git log`.
 
 ### Fixed
 
+- **A relative `WORKSPACE` counts as not set.** `WORKSPACE=ws` or `WORKSPACE=.` was
+  read from the folder the process ran in, so memory, diary and state could land in
+  a different folder on each run. The next rule now applies: the plugin's data
+  folder, a `.multiplai/` above the project, then `~/.multiplai`. **What to change:**
+  write the full path; `~/…` still works. The `workspace_dir` option is read as before.
 - `SECURITY.md` and three comments now say what the code does: plugins get the commit
   in the marketplace's `uv.lock`, the CLI's error stream is also written to the debug
   log, and with `past` on earlier decisions are shown to the deciding models.
