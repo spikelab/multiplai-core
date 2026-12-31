@@ -846,8 +846,8 @@ def default_decision_models(second: SecondModel | None) -> tuple[str, ...]:
     return (DEFAULT_DECISION_MODELS[0], second.spec)
 
 
-def _conf_section() -> dict:
-    sections = load_multiplai_conf().get("_sections", {}) or {}
+def _conf_section(conf: Mapping) -> dict:
+    sections = conf.get("_sections", {}) or {}
     section = sections.get(DECISIONS_CONF) or {}
     return section if isinstance(section, dict) else {}
 
@@ -863,12 +863,15 @@ def load_settings(
     comma-separated, ...; read from multiplai.conf when None), each key
     overridden by the same key in *repo_config* (the `decisions:` mapping of
     the repo's `specs/config.yaml`). A bad value or an unknown key gives the
-    defaults with mode `ask` and *error* naming the key."""
+    defaults with mode `ask` and *error* naming the key. When neither lists
+    models, they are `default_decision_models` of the `second_model` named in
+    the environment or, with *conf* None, in multiplai.conf."""
 
     def bad(error: str) -> DecisionSettings:
         return DecisionSettings(mode="ask", error=error)
 
-    conf = _conf_section() if conf is None else conf
+    whole = load_multiplai_conf() if conf is None else {}
+    conf = _conf_section(whole) if conf is None else conf
     value = {} if repo_config is None else repo_config
     if not isinstance(value, Mapping):
         return bad(
@@ -927,7 +930,7 @@ def load_settings(
             return bad(f"{where}: {e}")
     else:
         try:
-            out["models"] = default_decision_models(second_model())
+            out["models"] = default_decision_models(second_model(whole))
         except ValueError as e:
             return bad(str(e))
     where, raw = pick("match_model")

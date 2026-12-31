@@ -24,7 +24,8 @@ not backfilled; their contents are recoverable from `git log`.
   A person names it once, as `MULTIPLAI_SECOND_MODEL` or as `SECOND_MODEL=` above the first
   section of `multiplai.conf`. It is written `pi:<model>@<provider>` and runs through Pi,
   logged in with ChatGPT (`openai-codex`) or OpenRouter (`openrouter`). `second_model()`
-  gives the name and, when it cannot run on this machine, why.
+  gives the name and, when it cannot run on this machine, why. It asks Pi, so any place Pi
+  keeps a login counts, and a name Pi does not know exactly is refused.
 - **`decisions.default_decision_models(second)`**: the models that decide when no setting
   lists them.
 
@@ -40,7 +41,7 @@ not backfilled; their contents are recoverable from `git log`.
 
 - **`load_multiplai_conf` reads `~/.multiplai/multiplai.conf`** when neither
   `CLAUDE_MULTIPLAI_HOME` nor `CLAUDE_CONFIG_DIR` is set and the project root has no
-  `multiplai.conf`. Before, someone with only Claude Code had no place to write a setting
+  `multiplai.conf`. A file it cannot read or decode gives the defaults. Before, someone with only Claude Code had no place to write a setting
   for every project. multiplai-context already read it there.
 - `decisions.check_decision_models` looks for Pi where `MULTIPLAI_PI_BIN` says.
 

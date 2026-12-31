@@ -18,11 +18,9 @@ and no prompt leaves for another vendor, also where Pi is logged in.
 
 from __future__ import annotations
 
-import json
 import os
-import shutil
+import subprocess
 from collections.abc import Mapping
-from pathlib import Path
 from typing import NamedTuple
 
 from .env import load_multiplai_conf
@@ -31,13 +29,12 @@ SECOND_MODEL_ENV = "MULTIPLAI_SECOND_MODEL"
 SECOND_MODEL_KEY = "SECOND_MODEL"
 CHATGPT, OPENROUTER = PROVIDERS = ("openai-codex", "openrouter")
 _PI_BIN_ENV = "MULTIPLAI_PI_BIN"  # as `pi.backend` reads it, not imported here
-_PI_DIR_ENV = "PI_CODING_AGENT_DIR"  # Pi's own
-_OPENROUTER_KEY_ENV = "OPENROUTER_API_KEY"  # Pi's own
+_PI_TIMEOUT_S = 30
 
 
 class SecondModel(NamedTuple):
-    """The model a person named. *problem* says why it cannot run here, "" when
-    it can; a tool then goes on without it and tells the person."""
+    """The model a person named. *problem* says why it cannot run here, "" when it can. A
+    review then goes on with Claude and says why; a decision is left to a person."""
 
     spec: str
     problem: str = ""
@@ -48,21 +45,15 @@ def pi_command() -> str:
     return os.environ.get(_PI_BIN_ENV, "").strip() or "pi"
 
 
-def _logged_in(provider: str) -> bool:
-    """Pi holds a login for *provider*. No value of it is kept or shown."""
-    if provider == OPENROUTER and os.environ.get(_OPENROUTER_KEY_ENV, "").strip():
-        return True
-    folder = os.environ.get(_PI_DIR_ENV, "").strip() or "~/.pi/agent"
-    try:
-        text = (Path(folder).expanduser() / "auth.json").read_text(encoding="utf-8")
-        logins = json.loads(text)
-    except (OSError, ValueError):
-        return False
-    return isinstance(logins, dict) and bool(logins.get(provider))
-
-
 def problem(spec: str) -> str:
-    """Why *spec* cannot run on this machine as the second model, or ""."""
+    """Why *spec* cannot run on this machine as the second model, or "".
+
+    Pi itself is asked, in 0.2 s and without a model call: it lists only the models it has
+    a login for, wherever that login is kept. The name must be in the list exactly, since a
+    run would quietly take the model with the closest name instead.
+    """
+    from .agent_runner import _hook_session_dir
+
     model, _, provider = spec.removeprefix("pi:").rpartition("@")
     if not spec.startswith("pi:") or not model or any(c.isspace() for c in spec):
         return f"{spec!r} is not pi:<model>@<provider>"
@@ -70,12 +61,30 @@ def problem(spec: str) -> str:
         return (
             f"{provider!r} is not a supported provider; use {OPENROUTER} or {CHATGPT}"
         )
-    if shutil.which(pi_command()) is None:
-        return f"the Pi program ({pi_command()}) is not installed"
-    if not _logged_in(provider):
-        extra = f", or set {_OPENROUTER_KEY_ENV}" if provider == OPENROUTER else ""
-        return f"Pi has no {provider} login: run `pi auth login {provider}`{extra}"
-    return ""
+    pi = pi_command()
+    try:
+        # In the folder a run without one starts in, so that a relative path means the same.
+        listed = subprocess.run(
+            [pi, "--list-models", model],
+            cwd=_hook_session_dir(),
+            stdin=subprocess.DEVNULL,
+            capture_output=True,
+            encoding="utf-8",
+            errors="replace",
+            timeout=_PI_TIMEOUT_S,
+            check=False,
+        ).stdout
+    except FileNotFoundError:
+        return f"the Pi program ({pi}) is not installed"
+    except (OSError, subprocess.SubprocessError) as e:
+        return f"the Pi program ({pi}) did not answer ({type(e).__name__})"
+    if [provider, model] in [line.split()[:2] for line in listed.splitlines()]:
+        return ""
+    key = " or set OPENROUTER_API_KEY," if provider == OPENROUTER else ""
+    return (
+        f"Pi has no login for {provider}, or no model with exactly this name: run "
+        f"`pi auth login {provider}`,{key} then look the name up with `pi --list-models`"
+    )
 
 
 def second_model(conf: Mapping | None = None) -> SecondModel | None:

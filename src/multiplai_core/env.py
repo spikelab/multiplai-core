@@ -111,12 +111,12 @@ def load_multiplai_conf() -> dict:
         if conf_path is None or not conf_path.exists():
             home = Path(os.path.expanduser("~"))
             conf_path = home / ".multiplai" / "multiplai.conf"
-    if not conf_path.exists():
-        return {"_sections": {}}
 
     try:
-        text = conf_path.read_text()
-    except OSError as e:
+        text = conf_path.read_text(encoding="utf-8")
+    except FileNotFoundError:
+        return {"_sections": {}}
+    except (OSError, UnicodeDecodeError) as e:
         # An unreadable conf (permissions, race with deletion) degrades to
         # defaults like every other loader here, instead of crashing callers.
         log.warning("Could not read %s (%s); using defaults", conf_path, e)
