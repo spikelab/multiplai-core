@@ -95,7 +95,7 @@ from .untrusted import (
 )
 
 if TYPE_CHECKING:  # pragma: no cover — for type checkers only; runtime is lazy
-    from . import decision_log, decision_memory, decisions, runs
+    from . import decision_log, decision_memory, decisions, runs, second_model
     from .agent_runner import (
         MAX_PROMPT_BYTES,
         TOOL_UNIVERSE,
@@ -302,6 +302,7 @@ _LAZY_ATTRS: dict[str, str] = {
     "decisions": "decisions",
     "decision_log": "decision_log",
     "decision_memory": "decision_memory",
+    "second_model": "second_model",
 }
 
 
@@ -490,5 +491,7 @@ __all__ = [
     "decision_log",
     # the memory sections a decision's prompt may hold
     "decision_memory",
+    # the optional model beside Claude, for cross-reviews and decisions
+    "second_model",
     "__version__",
 ]

@@ -95,6 +95,9 @@ def load_multiplai_conf() -> dict:
 
     Returns a dict with global keys at the top level plus a ``_sections`` dict
     for per-skill overrides.
+
+    The file is in ``$CLAUDE_MULTIPLAI_HOME``, else beside ``$CLAUDE_CONFIG_DIR``;
+    with neither set, in the project root, else in ``~/.multiplai``.
     """
     multiplai_home = os.environ.get("CLAUDE_MULTIPLAI_HOME")
     config_dir = os.environ.get("CLAUDE_CONFIG_DIR")
@@ -105,12 +108,15 @@ def load_multiplai_conf() -> dict:
     else:
         root = find_project_root()
         conf_path = (root / "multiplai.conf") if root else None
-    if conf_path is None or not conf_path.exists():
-        return {"_sections": {}}
+        if conf_path is None or not conf_path.exists():
+            home = Path(os.path.expanduser("~"))
+            conf_path = home / ".multiplai" / "multiplai.conf"
 
     try:
-        text = conf_path.read_text()
-    except OSError as e:
+        text = conf_path.read_text(encoding="utf-8")
+    except FileNotFoundError:
+        return {"_sections": {}}
+    except (OSError, UnicodeDecodeError) as e:
         # An unreadable conf (permissions, race with deletion) degrades to
         # defaults like every other loader here, instead of crashing callers.
         log.warning("Could not read %s (%s); using defaults", conf_path, e)

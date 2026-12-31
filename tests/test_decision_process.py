@@ -551,9 +551,9 @@ def test_undecided_records_a_person_decision(tmp_path):
 # --- settings --------------------------------------------------------------------------
 
 
-def test_settings_default_to_opus_and_astra():
+def test_settings_default_to_claude_alone():
     s = load_settings(conf={}, **HAS_PI)
-    assert s.models == ("opus", "pi:gpt-6.3-astra@openai-codex") and s.mode == "auto"
+    assert s.models == ("opus", "fable") and s.mode == "auto"
     assert (s.memory, s.past, s.past_scope) == (False, False, "repo")
     assert s.comparison_model == "opus"
 
@@ -603,7 +603,7 @@ def test_a_pi_model_without_pi_installed_is_an_error():
     )
     assert s.mode == "ask" and "needs the pi command" in s.error
     s = load_settings(conf={}, **NO_PI)
-    assert s.mode == "ask" and "MODELS=" in s.error
+    assert s.mode == "auto" and not s.error
     assert (
         load_settings({"models": ["opus", "sonnet"]}, conf={}, **NO_PI).mode == "auto"
     )
