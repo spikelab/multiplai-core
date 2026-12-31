@@ -15,7 +15,8 @@ raises). `decide` refuses a question whose options carry an `action`.
 1. The model driving the step, or the code standing in for it, recommends an
    answer and gives its reason (`Question.recommended`, `recommended_why`).
 2. Every model in `DecisionSettings.models` (multiplai.conf `[decisions]
-   MODELS=`, or the repo's `specs/config.yaml` `decisions.models`) gets the
+   MODELS=`, or the repo's `specs/config.yaml` `decisions.models`; by default
+   Claude's, or Opus and the `second_model` a person named) gets the
    same prompt (`render_question_prompt`): the question and its context, and
    never the recommendation, its reason, or another model's answer. A closed
    question lists its options, the recommended one not marked; an open
@@ -97,12 +98,14 @@ from typing import Any, NamedTuple
 
 from .env import load_multiplai_conf, parse_model_spec
 from .runs import change_folder
+from .second_model import SecondModel, pi_command, second_model
 from .untrusted import fence, markdown_notice
 
 DECISIONS_FILE = "decisions.md"
 # Deprecated with the two-model API; `DEFAULT_DECISION_MODELS` is the new default.
 DEFAULT_MODELS = ("opus", "fable")
-DEFAULT_DECISION_MODELS = ("opus", "pi:gpt-6.3-astra@openai-codex")
+# With no setting. A second model (`second_model`) takes the second place.
+DEFAULT_DECISION_MODELS = ("opus", "fable")
 LEAVES_REPO = ("merge", "force_push", "delete_branch", "release")
 OUTCOMES = ("taken", "disagreed", "stop")
 
@@ -822,7 +825,7 @@ def check_decision_models(
         parse_model_spec(spec)  # raises ValueError on an empty or malformed spec
         if any(c.isspace() for c in spec):
             raise ValueError(f"model spec {spec!r} has whitespace in it")
-        if spec.startswith("pi:") and which("pi") is None:
+        if spec.startswith("pi:") and which(pi_command()) is None:
             raise ValueError(f"model spec {spec!r} needs the pi command, not on PATH")
     dupes = sorted({s for s in specs if specs.count(s) > 1})
     if dupes:
@@ -830,6 +833,17 @@ def check_decision_models(
             f"decision models must differ; {', '.join(dupes)} is listed twice"
         )
     return tuple(specs)
+
+
+def default_decision_models(second: SecondModel | None) -> tuple[str, ...]:
+    """The models that decide when no setting lists them: Claude's alone, or
+    Opus and the *second* model a person named. Raises ValueError when that one
+    cannot run here."""
+    if second is None:
+        return DEFAULT_DECISION_MODELS
+    if second.problem:
+        raise ValueError(f"the second model cannot run: {second.problem}")
+    return (DEFAULT_DECISION_MODELS[0], second.spec)
 
 
 def _conf_section() -> dict:
@@ -913,11 +927,9 @@ def load_settings(
             return bad(f"{where}: {e}")
     else:
         try:
-            check_decision_models(DEFAULT_DECISION_MODELS, which=which)
+            out["models"] = default_decision_models(second_model())
         except ValueError as e:
-            return bad(
-                f"the default decision models: {e}; set [{DECISIONS_CONF}] MODELS="
-            )
+            return bad(str(e))
     where, raw = pick("match_model")
     if where:
         try:

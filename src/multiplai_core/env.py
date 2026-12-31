@@ -95,6 +95,9 @@ def load_multiplai_conf() -> dict:
 
     Returns a dict with global keys at the top level plus a ``_sections`` dict
     for per-skill overrides.
+
+    The file is in ``$CLAUDE_MULTIPLAI_HOME``, else beside ``$CLAUDE_CONFIG_DIR``;
+    with neither set, in the project root, else in ``~/.multiplai``.
     """
     multiplai_home = os.environ.get("CLAUDE_MULTIPLAI_HOME")
     config_dir = os.environ.get("CLAUDE_CONFIG_DIR")
@@ -105,7 +108,10 @@ def load_multiplai_conf() -> dict:
     else:
         root = find_project_root()
         conf_path = (root / "multiplai.conf") if root else None
-    if conf_path is None or not conf_path.exists():
+        if conf_path is None or not conf_path.exists():
+            home = Path(os.path.expanduser("~"))
+            conf_path = home / ".multiplai" / "multiplai.conf"
+    if not conf_path.exists():
         return {"_sections": {}}
 
     try:

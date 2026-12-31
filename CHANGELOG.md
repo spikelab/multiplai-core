@@ -18,6 +18,32 @@ not backfilled; their contents are recoverable from `git log`.
 
 ## [Unreleased]
 
+### Added
+
+- **`second_model`**: an optional model beside Claude, for cross-reviews and decisions.
+  A person names it once, as `MULTIPLAI_SECOND_MODEL` or as `SECOND_MODEL=` above the first
+  section of `multiplai.conf`. It is written `pi:<model>@<provider>` and runs through Pi,
+  logged in with ChatGPT (`openai-codex`) or OpenRouter (`openrouter`). `second_model()`
+  gives the name and, when it cannot run on this machine, why.
+- **`decisions.default_decision_models(second)`**: the models that decide when no setting
+  lists them.
+
+### Changed
+
+- **`decisions.load_settings` works with Claude alone.** The default models were Opus and
+  Astra, so without Pi every decision went to a person. They are now `opus` and `fable`, or
+  `opus` and the second model when one is named. To keep Astra, set
+  `SECOND_MODEL="pi:gpt-6.3-astra@openai-codex"`. A list in `MODELS=` or `decisions.models`
+  works as before.
+
+### Fixed
+
+- **`load_multiplai_conf` reads `~/.multiplai/multiplai.conf`** when neither
+  `CLAUDE_MULTIPLAI_HOME` nor `CLAUDE_CONFIG_DIR` is set and the project root has no
+  `multiplai.conf`. Before, someone with only Claude Code had no place to write a setting
+  for every project. multiplai-context already read it there.
+- `decisions.check_decision_models` looks for Pi where `MULTIPLAI_PI_BIN` says.
+
 ## [0.32.0] – 2026-12-30
 
 ### Added

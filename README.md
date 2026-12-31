@@ -259,6 +259,21 @@ the module docstring names the one limit. The backend is imported the first time
 configuring Pi is not covered here; a missing binary is an error, never a
 silent fall back to Claude.
 
+## A second model beside Claude
+
+Everything works with Claude alone. To have a model of another vendor review and vote as
+well, install [Pi](https://pi.dev), log it in (`pi auth login openai-codex` for ChatGPT, or
+`pi auth login openrouter`; an `OPENROUTER_API_KEY` counts too), and name the model once:
+
+```
+# ~/.multiplai/multiplai.conf (or the one your setup has), above the first [section];
+# or MULTIPLAI_SECOND_MODEL in the environment
+SECOND_MODEL="pi:deepseek/deepseek-v4-pro@openrouter"
+```
+
+`second_model.second_model()` returns it, with the reason when it cannot run here, or
+`None`. `decisions` uses it as its second voter. Being logged in to Pi turns nothing on.
+
 ## Starting an agent only once
 
 After a connection error or an HTTP 5xx, `run_agent` starts the agent again from
