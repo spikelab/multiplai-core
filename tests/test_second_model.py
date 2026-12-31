@@ -98,13 +98,28 @@ def test_a_path_a_run_could_not_start_is_refused(machine, tmp_path, monkeypatch)
     monkeypatch.chdir(tmp_path)
     monkeypatch.setenv("MULTIPLAI_PI_BIN", "./my-pi")
     assert "not installed" in sm.problem(ASTRA)
+    assert load_settings({"models": ["opus", ASTRA]}).mode == "ask"
 
 
 def test_only_the_exact_name_counts(machine):
     machine.pi("pi:google/gemini-3-pro-image@openrouter", "pi:gpt-6.3-astra@other")
     assert "`pi --list-models`" in sm.problem("pi:google/gemini-3-pro@openrouter")
     assert "OPENROUTER_API_KEY" in sm.problem("pi:google/gemini-3-pro@openrouter")
-    assert "run `pi auth login openai-codex`, then" in sm.problem(ASTRA)
+    assert (
+        "run `pi auth login openai-codex` (in an older Pi, `/login`), then"
+        in sm.problem(ASTRA)
+    )
+
+
+def test_pi_is_asked_without_the_extensions_a_run_leaves_out(machine):
+    row = "openai-codex gpt-6.3-astra"
+    machine.pi(body=f'[ "$1" = --no-extensions ] || echo "{row}"')
+    assert "no login for openai-codex" in sm.problem(ASTRA)
+
+
+def test_a_pi_that_fails_is_a_problem_whatever_it_printed(machine):
+    machine.pi(body='echo "openai-codex gpt-6.3-astra"; exit 9')
+    assert "failed to list its models (exit 9)" in sm.problem(ASTRA)
 
 
 def test_a_pi_that_hangs_is_a_problem(machine, monkeypatch):
@@ -137,6 +152,7 @@ def test_a_home_settings_file_that_cannot_be_read_gives_the_defaults(
     [
         ("gpt-6.3-astra", "is not pi:<model>@<provider>"),
         ("pi:gpt-6.3-astra", "is not pi:<model>@<provider>"),
+        ("pi:-x@openrouter", "is not pi:<model>@<provider>"),
         ("pi:gemini-3-pro@google", "use openrouter or openai-codex"),
         (ASTRA, "Pi has no login for openai-codex"),
     ],

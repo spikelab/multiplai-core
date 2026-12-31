@@ -55,7 +55,8 @@ def problem(spec: str) -> str:
     from .agent_runner import _hook_session_dir
 
     model, _, provider = spec.removeprefix("pi:").rpartition("@")
-    if not spec.startswith("pi:") or not model or any(c.isspace() for c in spec):
+    odd = model.startswith("-") or any(c.isspace() for c in spec)
+    if not spec.startswith("pi:") or not model or odd:
         return f"{spec!r} is not pi:<model>@<provider>"
     if provider not in PROVIDERS:
         return (
@@ -63,9 +64,10 @@ def problem(spec: str) -> str:
         )
     pi = pi_command()
     try:
-        # In the folder a run without one starts in, so that a relative path means the same.
-        listed = subprocess.run(
-            [pi, "--list-models", model],
+        # As a run starts it: without the person's extensions, and in the folder a run
+        # with none given starts in, so that a relative path means the same.
+        done = subprocess.run(
+            [pi, "--no-extensions", "--list-models", model],
             cwd=_hook_session_dir(),
             stdin=subprocess.DEVNULL,
             capture_output=True,
@@ -73,17 +75,21 @@ def problem(spec: str) -> str:
             errors="replace",
             timeout=_PI_TIMEOUT_S,
             check=False,
-        ).stdout
+        )
     except FileNotFoundError:
         return f"the Pi program ({pi}) is not installed"
-    except (OSError, subprocess.SubprocessError) as e:
+    except (OSError, RuntimeError, ValueError, subprocess.SubprocessError) as e:
         return f"the Pi program ({pi}) did not answer ({type(e).__name__})"
-    if [provider, model] in [line.split()[:2] for line in listed.splitlines()]:
+    if done.returncode:
+        return (
+            f"the Pi program ({pi}) failed to list its models (exit {done.returncode})"
+        )
+    if [provider, model] in [line.split()[:2] for line in done.stdout.splitlines()]:
         return ""
     key = " or set OPENROUTER_API_KEY," if provider == OPENROUTER else ""
     return (
         f"Pi has no login for {provider}, or no model with exactly this name: run "
-        f"`pi auth login {provider}`,{key} then look the name up with `pi --list-models`"
+        f"`pi auth login {provider}` (in an older Pi, `/login`),{key} then look the name up with `pi --list-models`"
     )
 
 

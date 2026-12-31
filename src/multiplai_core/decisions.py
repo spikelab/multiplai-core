@@ -825,7 +825,10 @@ def check_decision_models(
         parse_model_spec(spec)  # raises ValueError on an empty or malformed spec
         if any(c.isspace() for c in spec):
             raise ValueError(f"model spec {spec!r} has whitespace in it")
-        if spec.startswith("pi:") and which(pi_command()) is None:
+        pi = pi_command()
+        # A run starts Pi in another folder, where a relative path leads elsewhere.
+        relative = os.path.dirname(pi) and not os.path.isabs(pi)
+        if spec.startswith("pi:") and (relative or which(pi) is None):
             raise ValueError(f"model spec {spec!r} needs the pi command, not on PATH")
     dupes = sorted({s for s in specs if specs.count(s) > 1})
     if dupes:
