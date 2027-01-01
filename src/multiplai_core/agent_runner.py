@@ -1080,7 +1080,8 @@ async def run_agent(
         ValueError: ``restart=False`` with ``max_attempts`` above 1.
 
     Cancelling the call stops the agent and returns when it has stopped: about
-    5 seconds for a busy CLI, 10 for one that ignores SIGTERM, 20 at most.
+    5 seconds for a busy CLI, 10 for one that ignores SIGTERM, 20 at most. A
+    second cancel ends that wait at once.
 
     With no ``model``, the run uses :func:`multiplai_core.session.default_model`
     (the configured default, else the Claude Code session's model); with no

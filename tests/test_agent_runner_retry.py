@@ -623,6 +623,7 @@ class TestEachTryIsRecordedOnce:
         async def _cancel():
             task = asyncio.ensure_future(run_agent("hi", component="t"))
             while not mock_sdk.waiting:
+                assert not task.done()
                 await asyncio.sleep(0)
             mock_sdk.closed = False  # the first try set it
             task.cancel()
@@ -641,6 +642,7 @@ class TestEachTryIsRecordedOnce:
         async def _cancel():
             task = asyncio.ensure_future(run_agent("hi", component="t"))
             while not sleeps:
+                assert not task.done()
                 await asyncio.wait({task}, timeout=0.01)
             task.cancel()
             with pytest.raises(asyncio.CancelledError):

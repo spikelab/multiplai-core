@@ -23,8 +23,7 @@ not backfilled; their contents are recoverable from `git log`.
 - **Cancelling a default `run_agent` call stops its agent.** Only `restart=False` did;
   otherwise the CLI went on working, and spending, until the program ended. For both, the
   call now ends when the CLI has stopped: about 5 seconds for a busy one, 10 when it ignores
-  SIGTERM, 20 at most. A caller that must go on sooner can use `hard_timeout`, which does
-  not wait. The `pi` backend is unchanged.
+  SIGTERM, 20 at most. A second cancel ends that wait at once. The `pi` backend is unchanged.
 - **`run_agent(component=...)` records the cost of every try.** When a run was retried, only
   the last try was in the cost ledger. There is now one record for each try the CLI reported
   a cost for, so one call can leave several. Totals go up; nothing is counted twice.

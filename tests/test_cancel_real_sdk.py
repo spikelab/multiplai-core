@@ -83,20 +83,21 @@ def test_a_cancelled_default_run_ends_its_process(ignores_sigterm, tmp_path):
         )
     )
     cli.chmod(0o755)
-    done = subprocess.run(
-        [sys.executable, "-c", PROGRAM, str(cli), str(pid_file)],
-        env={**os.environ, "WORKSPACE": str(tmp_path)},
-        check=False,
-        capture_output=True,
-        text=True,
-        timeout=60,
-    )
-    pid = int(pid_file.read_text())
     try:
-        os.kill(pid, 9)
-        alive = True
-    except ProcessLookupError:
-        alive = False
+        done = subprocess.run(
+            [sys.executable, "-c", PROGRAM, str(cli), str(pid_file)],
+            env={**os.environ, "WORKSPACE": str(tmp_path)},
+            check=False,
+            capture_output=True,
+            text=True,
+            timeout=60,
+        )
+    finally:
+        try:
+            os.kill(int(pid_file.read_text()), 9)
+            alive = True
+        except ProcessLookupError:
+            alive = False
     assert not alive
     assert done.returncode == 0, done.stderr
     seconds, *costs = map(float, done.stdout.split())
