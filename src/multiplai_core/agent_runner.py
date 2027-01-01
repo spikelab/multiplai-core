@@ -131,6 +131,9 @@ _HEARTBEAT_DEFAULT_S = 60.0
 _NETWORK_RETRY_WINDOW_S = 900.0
 _NETWORK_BACKOFF_FIRST_S = 10.0
 _NETWORK_BACKOFF_MAX_S = 60.0
+# The longest a cancelled run waits for its CLI to stop. The SDK needs about
+# 10 s for one that ignores SIGTERM, and bounds its own clean-up at about 20 s.
+_CANCEL_WAIT_S = 20.0
 
 # multiplai.conf key whose value run_agent passes to the CLI as
 # CLAUDE_CODE_PROMPT_CACHE_TTL (e.g. ``5m``). Unset by default.
@@ -1032,7 +1035,8 @@ async def run_agent(
         label: Short identifier used in log lines to tell concurrent calls
             apart.
         component: Cost-ledger component tag (e.g. ``"buildme"``). When set,
-            the run's usage is appended to the cost ledger (source ``"sdk"``);
+            the usage of every try is appended to the cost ledger, one record
+            for each try the CLI reported a cost for (source ``"sdk"``);
             ledger failures never break the run. Empty = no ledger write.
         read_roots: Folders the read tools may open. When given (even as
             ``[]``), a ``PreToolUse`` hook denies ``Read``, ``Grep``, ``Glob``,
@@ -1054,10 +1058,10 @@ async def run_agent(
             would have been retried, and ``.session_id`` names its session. The
             cost the CLI reported is already in the ledger, so a caller that
             calls again adds only the new run's; a run cut off before the CLI
-            reported (a timeout, a crash) has zero usage. Cancelling the call
-            also stops the agent, within seconds. The requests the CLI (or Pi) retries inside
-            one session are not restarts and still happen. The default,
-            ``True``, retries as described in the module docstring.
+            reported (a timeout, a crash) has zero usage. The requests the
+            CLI (or Pi) retries inside one session are not restarts and still
+            happen. The default, ``True``, retries as described in the module
+            docstring.
 
         model: Model ID or ``provider:model`` spec. ``None`` and Anthropic
             specs (bare, ``anthropic:``, ``claude:``) run on the Claude Agent
@@ -1074,6 +1078,10 @@ async def run_agent(
         UsageLimitError: the CLI reported a hit usage limit. Raised on that
             attempt, never retried; see the class.
         ValueError: ``restart=False`` with ``max_attempts`` above 1.
+
+    Cancelling the call stops the agent and returns when it has stopped: about
+    5 seconds for a busy CLI, 10 for one that ignores SIGTERM, 20 at most. A
+    second cancel ends that wait at once.
 
     With no ``model``, the run uses :func:`multiplai_core.session.default_model`
     (the configured default, else the Claude Code session's model); with no
@@ -1228,7 +1236,6 @@ async def run_agent(
     last_reason = ""
     last_tail = ""
     last_partial: AgentRunResult | None = None
-    last_session_id = ""
     last_seen_session = ""
     network_error = False
     last_debug_path = ""
@@ -1462,12 +1469,16 @@ async def run_agent(
             )
         except asyncio.CancelledError:
             # hard_timeout leaves its task running when the caller is cancelled.
-            if not restart:
-                consuming.cancel()
-                consuming.add_done_callback(swallow_task_result)
-                _record_cost(component, label, model, usage, session_id)
+            consuming.cancel()
+            consuming.add_done_callback(swallow_task_result)
+            _record_cost(component, label, model, usage, session_id)
+            # Wait for the SDK to stop the CLI: if the loop ends first, it
+            # cancels the task again, and SDK 0.2.168 then leaves the CLI behind.
+            await asyncio.wait({consuming}, timeout=_CANCEL_WAIT_S)
             raise
         except Exception as e:
+            # Here, once for each failed try: a retry has its own usage.
+            _record_cost(component, label, model, usage, session_id)
             last_exc = e
             timed_out = isinstance(e, asyncio.TimeoutError)
             # TimeoutError stringifies to "" — describe it explicitly.
@@ -1484,7 +1495,6 @@ async def run_agent(
                 stderr_tail=last_tail,
                 model=model or "",
             )
-            last_session_id = session_id
             last_seen_session = session_id or started_session
             last_debug_path = str(debug_log.path) if debug_log else ""
             any_attempt_failed = True
@@ -1502,9 +1512,6 @@ async def run_agent(
                     loop.time() - run_start,
                     last_debug_path or "(none)",
                     last_tail or "(none)",
-                )
-                _record_cost(
-                    component, label, model, last_partial.usage, last_session_id
                 )
                 raise UsageLimitError(
                     f"run_agent [{label}] {last_reason} after {attempt + 1} attempt(s)",
@@ -1595,9 +1602,6 @@ async def run_agent(
         last_debug_path or "(none)",
         last_tail or "(none)",
     )
-    if last_partial is not None:
-        # Failed runs still spent tokens — record what was consumed.
-        _record_cost(component, label, model, last_partial.usage, last_session_id)
     err_cls = AgentRunTimeout if timed_out else AgentRunError
     raise err_cls(
         f"run_agent [{label}] {last_reason} after {attempt + 1} attempt(s)",

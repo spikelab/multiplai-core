@@ -6,6 +6,7 @@ line run_agent logged on 2026-10-28 during a DNS outage.
 """
 
 import asyncio
+import contextlib
 import sys
 from unittest.mock import MagicMock, patch
 
@@ -533,7 +534,7 @@ def test_without_the_option_a_drop_after_work_restarts_as_before(
     monkeypatch, tmp_path, tmp_workspace
 ):
     """Passes on the code before ``restart`` existed too: same second start in the
-    same folder, same wait, same error text, same single ledger record."""
+    same folder, same wait, same error text. Each try's cost is in the ledger."""
     code = tmp_path / "a.py"
     code.write_text("original")
     mock_sdk = _dropped_sdk(
@@ -558,4 +559,95 @@ def test_without_the_option_a_drop_after_work_restarts_as_before(
     assert str(exc.value) == (
         f"run_agent [agent] failed: {ECONNRESET} after 3 attempt(s)"
     )
-    assert len(_ledger()) == 1
+    assert [r["cost_usd"] for r in _ledger()] == [0.25, 0.25, 0.25]
+
+
+class TestEachTryIsRecordedOnce:
+    """The default ``restart=True``: the cost of every try, however the run ends."""
+
+    @pytest.fixture(autouse=True)
+    def _tmp_workspace(self, tmp_workspace):
+        pass
+
+    def _sdk(self, *tries):
+        """Try N reports cost ``tries[N][0]``, then raises ``tries[N][1]``, hangs
+        on ``"hang"``, or ends well on ``None``."""
+        mock = _make_mock_sdk()
+        mock.waiting = mock.closed = False
+        left = iter(tries)
+
+        async def _agen(prompt, options):
+            cost, end = next(left)
+            try:
+                if end is None:
+                    yield _FakeResultMessage({"input_tokens": 1}, cost)
+                    return
+                yield _error_result(cost)
+                if end == "hang":
+                    mock.waiting = True
+                    await asyncio.Event().wait()
+                raise _ResultError(end)
+            finally:
+                mock.closed = True
+
+        mock.query = MagicMock(side_effect=_agen)
+        return mock
+
+    @pytest.mark.parametrize(
+        ("tries", "kwargs", "raises"),
+        [
+            ([(0.25, ECONNRESET), (0.5, None)], {}, None),
+            ([(0.25, "exit code 1"), (0.5, None)], {"max_attempts": 2}, None),
+            ([(0.25, ECONNRESET), (0.5, SESSION_LIMIT)], {}, UsageLimitError),
+            ([(0.25, ECONNRESET), (0.5, "exit code 1")], {}, AgentRunError),
+        ],
+        ids=["network-then-ok", "retry-then-ok", "usage-limit", "final-failure"],
+    )
+    def test_a_run_that_ends(self, tries, kwargs, raises, monkeypatch):
+        with (
+            patch.dict(sys.modules, {"claude_agent_sdk": self._sdk(*tries)}),
+            pytest.raises(raises) if raises else contextlib.nullcontext(),
+        ):
+            _run_clocked(
+                lambda: run_agent("hi", component="t", **kwargs),
+                {"t": 0.0},
+                [],
+                monkeypatch,
+            )
+        assert [r["cost_usd"] for r in _ledger()] == [0.25, 0.5]
+
+    def test_a_run_cancelled_during_a_later_try(self, monkeypatch):
+        monkeypatch.setattr(agent_runner, "_NETWORK_BACKOFF_FIRST_S", 0.0)
+        mock_sdk = self._sdk((0.25, ECONNRESET), (0.5, "hang"))
+
+        async def _cancel():
+            task = asyncio.ensure_future(run_agent("hi", component="t"))
+            while not mock_sdk.waiting:
+                assert not task.done()
+                await asyncio.sleep(0)
+            mock_sdk.closed = False  # the first try set it
+            task.cancel()
+            with pytest.raises(asyncio.CancelledError):
+                await task
+            return mock_sdk.closed
+
+        with patch.dict(sys.modules, {"claude_agent_sdk": mock_sdk}):
+            assert asyncio.run(_cancel())  # stopped by the time the call ends
+        assert [r["cost_usd"] for r in _ledger()] == [0.25, 0.5]
+
+    def test_a_run_cancelled_while_it_waits_to_retry(self, monkeypatch):
+        mock_sdk = self._sdk((0.25, ECONNRESET))
+        sleeps: list[float] = []
+
+        async def _cancel():
+            task = asyncio.ensure_future(run_agent("hi", component="t"))
+            while not sleeps:
+                assert not task.done()
+                await asyncio.wait({task}, timeout=0.01)
+            task.cancel()
+            with pytest.raises(asyncio.CancelledError):
+                await task
+
+        with patch.dict(sys.modules, {"claude_agent_sdk": mock_sdk}):
+            _run_clocked(_cancel, {"t": 0.0}, sleeps, monkeypatch, block_sleep=0)
+        assert [r["cost_usd"] for r in _ledger()] == [0.25]
