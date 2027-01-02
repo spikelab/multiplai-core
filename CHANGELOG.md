@@ -18,6 +18,8 @@ not backfilled; their contents are recoverable from `git log`.
 
 ## [Unreleased]
 
+## [0.34.0] – 2027-01-02
+
 ### Changed
 
 - **The `[sdk]` extra now requires `claude-agent-sdk>=0.2.199` (was `>=0.2.168`).** When
@@ -1418,7 +1420,8 @@ not backfilled; their contents are recoverable from `git log`.
   agent run appends a priced record to the ledger. Defaults to `""`, which
   records nothing — existing calls are unaffected.
 
-[Unreleased]: https://github.com/spikelab/multiplai-core/compare/v0.33.0...HEAD
+[Unreleased]: https://github.com/spikelab/multiplai-core/compare/v0.34.0...HEAD
+[0.34.0]: https://github.com/spikelab/multiplai-core/compare/v0.33.0...v0.34.0
 [0.33.0]: https://github.com/spikelab/multiplai-core/compare/v0.32.0...v0.33.0
 [0.32.0]: https://github.com/spikelab/multiplai-core/compare/v0.31.2...v0.32.0
 [0.31.2]: https://github.com/spikelab/multiplai-core/compare/v0.31.1...v0.31.2
