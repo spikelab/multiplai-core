@@ -546,7 +546,7 @@ sdk = [
 [package.metadata]
 requires-dist = [
     { name = "anthropic", specifier = ">=0.122.0,<3.0" },
-    { name = "claude-agent-sdk", marker = "extra == 'sdk'", specifier = ">=0.2.168,<0.3" },
+    { name = "claude-agent-sdk", marker = "extra == 'sdk'", specifier = ">=0.2.199,<0.3" },
     { name = "packaging", marker = "extra == 'dev'", specifier = ">=24" },
     { name = "pytest", marker = "extra == 'dev'", specifier = ">=8.0" },
     { name = "pytest-xdist", marker = "extra == 'dev'", specifier = ">=3.8" },

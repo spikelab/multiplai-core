@@ -18,6 +18,14 @@ not backfilled; their contents are recoverable from `git log`.
 
 ## [Unreleased]
 
+### Changed
+
+- **The `[sdk]` extra now requires `claude-agent-sdk>=0.2.199` (was `>=0.2.168`).** When
+  the program ends before the SDK has stopped its CLI, 0.2.168 can leave behind a CLI that
+  ignores SIGTERM. 0.2.199 stops it. What you must change: nothing, unless you pin
+  `claude-agent-sdk` below 0.2.199 yourself; then the two no longer resolve together. The
+  `<0.3` ceiling is unchanged.
+
 ### Fixed
 
 - **Cancelling a default `run_agent` call stops its agent.** Only `restart=False` did;
